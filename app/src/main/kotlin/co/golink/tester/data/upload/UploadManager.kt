@@ -688,15 +688,18 @@ class UploadManager @Inject constructor(
         val memberKeys = parentId?.let { folderMemberKeys(it) }
         val ownerPublicKey = memberKeys?.owner?.public_key
         val recipients = memberKeys?.recipients.orEmpty().filter { !it.public_key.isNullOrBlank() }
+        // O servidor devolve sempre o dono (também nas pastas do espaço privado):
+        // "ficheiro do próprio" = sem dono ou dono com a nossa chave.
+        val ownerSelf = ownerPublicKey.isNullOrBlank() || e2eKeyManager.isOwnPublicKey(ownerPublicKey)
         val wrapped = if (ownerPublicKey.isNullOrBlank()) {
             e2eKeyManager.sealForSelf(dataKey)
         } else {
             e2eKeyManager.sealForPublicKey(dataKey, ownerPublicKey)
         }
 
-        // E2E Fase 2: cifra o nome só no espaço privado (ficheiro do próprio, sem
-        // dono de team folder). Em team folders/partilhas mantém-se em claro.
-        val nameEncrypted = if (ownerPublicKey.isNullOrBlank() && memberKeys?.team != true && e2eKeyManager.canSealUploadNames)
+        // E2E Fase 2: cifra o nome só no espaço privado (regra da web). Em team
+        // folders/partilhas mantém-se em claro.
+        val nameEncrypted = if (shouldSealUploadName(ownerSelf, memberKeys?.team, recipients.size) && e2eKeyManager.canSealUploadNames)
             e2eKeyManager.sealName(metadata.displayName) else null
 
         // Thumbnail E2E (imagem/vídeo): gerado no cliente e cifrado com a MESMA
@@ -797,7 +800,7 @@ class UploadManager @Inject constructor(
                 e2eShareService.registerItemNameForOwnerShares(fileId, metadata.displayName)
             }
             // ...e a data key: sem ela o nome aparecia no link mas o ficheiro não abria.
-            if (fileId != null && ownerPublicKey.isNullOrBlank()) {
+            if (fileId != null && ownerSelf) {
                 e2eShareService.registerFileKeyForOwnerShares(fileId, dataKey)
             }
 
@@ -970,16 +973,17 @@ class UploadManager @Inject constructor(
 
             val memberKeys = parentId?.let { folderMemberKeys(it) }
             val ownerPublicKey = memberKeys?.owner?.public_key
-            ownerSelf = ownerPublicKey.isNullOrBlank()
+            // O servidor devolve sempre o dono (também nas pastas do espaço privado).
+            ownerSelf = ownerPublicKey.isNullOrBlank() || e2eKeyManager.isOwnPublicKey(ownerPublicKey)
             recipients = memberKeys?.recipients.orEmpty().filter { !it.public_key.isNullOrBlank() }
-            wrapped = if (ownerSelf) {
+            wrapped = if (ownerPublicKey.isNullOrBlank()) {
                 e2eKeyManager.sealForSelf(dataKey)
             } else {
                 e2eKeyManager.sealForPublicKey(dataKey, ownerPublicKey!!)
             }
 
             // E2E Fase 2: nome cifrado só no espaço privado (ficheiro do próprio).
-            nameEncrypted = if (ownerSelf && memberKeys?.team != true && e2eKeyManager.canSealUploadNames)
+            nameEncrypted = if (shouldSealUploadName(ownerSelf, memberKeys?.team, recipients.size) && e2eKeyManager.canSealUploadNames)
                 e2eKeyManager.sealName(metadata.displayName) else null
 
             encryptedThumb = try {
@@ -1829,6 +1833,13 @@ class UploadManager @Inject constructor(
         private const val CHUNK_THRESHOLD = 1024L * 1024 * 25
 
         // Regras puras do envio por chunks (testadas em UploadChunkRulesTest).
+
+        /**
+         * Nome do upload cifrado? Só no espaço privado: ficheiro do próprio, fora de
+         * pastas de equipa e sem destinatários (regra da web).
+         */
+        internal fun shouldSealUploadName(ownerSelf: Boolean, team: Boolean?, recipients: Int): Boolean =
+            ownerSelf && team != true && recipients == 0
 
         internal fun chunkCountFor(total: Long): Int = maxOf(1, ((total + CHUNK_SIZE - 1) / CHUNK_SIZE).toInt())
 

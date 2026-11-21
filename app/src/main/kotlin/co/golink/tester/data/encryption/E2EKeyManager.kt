@@ -81,6 +81,16 @@ class E2EKeyManager @Inject constructor(
     val myPublicKeyB64: String? get() = publicKeyB64
 
     /**
+     * A chave pública [b64] é a desta conta (a do desbloqueio ou a fixada verificada)?
+     * O member-keys devolve sempre o dono, mesmo em pastas do espaço privado.
+     */
+    fun isOwnPublicKey(b64: String?): Boolean {
+        if (b64.isNullOrBlank()) return false
+        val mine = sealingPublicKey ?: return false
+        return runCatching { Envelope.unb64(b64).contentEquals(mine) }.getOrDefault(false)
+    }
+
+    /**
      * Fingerprint curto e estável da chave pública (deteta key-substitution):
      * SHA-256(pubkey) → primeiros 8 bytes → hex em grupos de 4. Igual ao web
      * para a mesma chave, por isso pode ser comparado out-of-band.

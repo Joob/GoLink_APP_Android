@@ -20,6 +20,16 @@ class UploadChunkRulesTest {
     }
 
     @Test
+    fun uploadNameIsSealedOnlyInPrivateSpace() {
+        // Pasta do espaço privado: o servidor devolve o dono (nós) e team=false.
+        assertTrue(UploadManager.shouldSealUploadName(ownerSelf = true, team = false, recipients = 0))
+        assertTrue(UploadManager.shouldSealUploadName(ownerSelf = true, team = null, recipients = 0))
+        assertFalse(UploadManager.shouldSealUploadName(ownerSelf = true, team = true, recipients = 0))
+        assertFalse(UploadManager.shouldSealUploadName(ownerSelf = true, team = false, recipients = 2))
+        assertFalse(UploadManager.shouldSealUploadName(ownerSelf = false, team = false, recipients = 0))
+    }
+
+    @Test
     fun missingChunksListIsParsed() {
         assertEquals(listOf(3, 7), UploadManager.parseMissingChunks("""{"message":"missing_chunks","missing_chunks":[3,7]}"""))
         // Campos depois da lista não entram.
