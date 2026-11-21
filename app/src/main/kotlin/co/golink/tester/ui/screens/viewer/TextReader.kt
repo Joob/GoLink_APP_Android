@@ -105,6 +105,9 @@ private fun markMatches(line: String, q: String): AnnotatedString = buildAnnotat
 
 private const val CLIPBOARD_MAX_CHARS = 200_000
 
+// Acima disto uma linha sem quebra fica larga demais para o layout (e lenta de medir).
+private const val NOWRAP_MAX_LINE_CHARS = 20_000
+
 private fun formatJsonOrNull(text: String): String? = runCatching {
     prettyJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(text))
 }.getOrNull()
@@ -150,6 +153,10 @@ internal fun TextReader(
         }
     }
     val lines = remember(shown) { shown.split('\n') }
+    // Linha gigante (JSON/CSV minificado) sem quebra: a largura passava o máximo de
+    // layout do Compose (2^24 px) e a app caía. Nesses ficheiros a quebra é forçada.
+    val longLine = remember(lines) { lines.any { it.length > NOWRAP_MAX_LINE_CHARS } }
+    val wrapNow = wrap || longLine
 
     Box(
         modifier = Modifier
@@ -183,7 +190,7 @@ internal fun TextReader(
                                 if (editing) onDraftChange(pretty) else formatted = pretty.takeIf { it != content }
                             }
                         }
-                        Tool("Quebrar linhas".tr(), active = wrap) { wrap = !wrap }
+                        Tool("Quebrar linhas".tr(), active = wrapNow) { wrap = !wrap }
                         Tool(
                             when (copied) {
                                 true -> "Copiado".tr()
@@ -218,7 +225,7 @@ internal fun TextReader(
 
                     Box(Modifier.weight(1f)) {
                         if (editing) {
-                            EditorWithGutter(draft, onDraftChange, wrap, colors)
+                            EditorWithGutter(draft, onDraftChange, wrapNow, colors)
                         } else {
                             val q = query.trim().lowercase()
                             val colorize = isJson && shown.length <= HIGHLIGHT_MAX_CHARS
@@ -226,7 +233,7 @@ internal fun TextReader(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .then(if (wrap) Modifier else Modifier.horizontalScroll(hScroll)),
+                                    .then(if (wrapNow) Modifier else Modifier.horizontalScroll(hScroll)),
                             ) {
                                 itemsIndexed(lines) { i, line ->
                                     val hit = q.isNotEmpty() && line.lowercase().contains(q)
@@ -244,8 +251,8 @@ internal fun TextReader(
                                                 else -> AnnotatedString(line)
                                             },
                                             style = codeStyle(colors.text),
-                                            softWrap = wrap,
-                                            modifier = if (wrap) Modifier.weight(1f).padding(end = 12.dp) else Modifier.padding(end = 16.dp),
+                                            softWrap = wrapNow,
+                                            modifier = if (wrapNow) Modifier.weight(1f).padding(end = 12.dp) else Modifier.padding(end = 16.dp),
                                         )
                                     }
                                 }
@@ -357,12 +364,16 @@ private fun EditorWithGutter(draft: String, onChange: (String) -> Unit, wrap: Bo
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
     val count = remember(draft) { draft.count { it == '\n' } + 1 }
+    // Um só Text com todos os números: um Text por linha eram dezenas de milhares de
+    // composables num log grande (a app bloqueava ao entrar em edição).
+    val numbers = remember(count) { (1..count).joinToString("\n") }
     Row(Modifier.fillMaxSize().verticalScroll(vScroll)) {
-        Column(Modifier.width(40.dp).padding(end = 10.dp, top = 0.dp)) {
-            for (n in 1..count) {
-                Text("$n", style = codeStyle(colors.gutter, 11.sp), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.End)
-            }
-        }
+        Text(
+            numbers,
+            style = codeStyle(colors.gutter, 11.sp),
+            modifier = Modifier.width(40.dp).padding(end = 10.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
         BasicTextField(
             value = draft,
             onValueChange = onChange,

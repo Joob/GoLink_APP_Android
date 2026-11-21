@@ -651,7 +651,7 @@ private fun ImageViewer(
                     // do mesmo conteúdo. Sem isto as fotos apareciam de lado (o
                     // BitmapFactory ignora a orientação; o Coil, usado nas
                     // miniaturas, aplica-a — daí a diferença).
-                    val raw = readAtMost(input, IMAGE_PREVIEW_MAX_BYTES, currentCoroutineContext().job)
+                    val raw = readAtMost(input, IMAGE_PREVIEW_MAX_BYTES, currentCoroutineContext().job, conn.contentLengthLong)
                         ?: error("Imagem demasiado grande para pré-visualizar. Descarrega-a para a ver.".tr())
                     // E2E: se cifrado, decifra os bytes antes de descodificar.
                     val bytes = if (decrypt != null) (decrypt(raw) ?: error("Falha ao decifrar".tr())) else raw
@@ -1184,10 +1184,32 @@ private inline fun <T> runCatchingNonCancel(block: () -> T): Result<T> =
     try { Result.success(block()) } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (t: Throwable) { Result.failure(t) }
 
 /** Lê o stream inteiro, ou null se passar de [max] bytes (sem o carregar todo). */
-private fun readAtMost(input: java.io.InputStream, max: Long, job: kotlinx.coroutines.Job? = null): ByteArray? {
-    val out = java.io.ByteArrayOutputStream()
-    val buf = ByteArray(64 * 1024)
+private fun readAtMost(input: java.io.InputStream, max: Long, job: kotlinx.coroutines.Job? = null, sizeHint: Long = -1): ByteArray? {
+    if (sizeHint > max) return null
+    var out = java.io.ByteArrayOutputStream()
     var total = 0L
+    // Tamanho conhecido: lê para um array exato. O ByteArrayOutputStream duplicava ao
+    // crescer e o toByteArray copiava outra vez (até 3× o ficheiro na heap → OOM).
+    if (sizeHint > 0) {
+        val exact = ByteArray(sizeHint.toInt())
+        var off = 0
+        while (off < exact.size) {
+            job?.ensureActive()
+            val r = input.read(exact, off, exact.size - off)
+            if (r < 0) break
+            off += r
+        }
+        if (off < exact.size) return exact.copyOf(off)
+        val extra = input.read()
+        if (extra < 0) return exact
+        // Veio mais do que o declarado: continua pelo caminho genérico.
+        total = exact.size + 1L
+        if (total > max) return null
+        out = java.io.ByteArrayOutputStream(exact.size + 64 * 1024)
+        out.write(exact)
+        out.write(extra)
+    }
+    val buf = ByteArray(64 * 1024)
     while (true) {
         job?.ensureActive()
         val r = input.read(buf)
@@ -1235,7 +1257,16 @@ private fun PdfViewer(
         val job = scope.launch {
             // Nome único por carga: voltar ao mesmo PDF com a carga anterior ainda a
             // terminar fazia as duas escreverem (e apagarem) o mesmo ficheiro.
-            val cacheFile = File.createTempFile("viewer_pdf_", ".pdf", context.cacheDir)
+            // Fora da main thread e com o erro apanhado (cache cheia/sem espaço fazia cair a app).
+            val cacheFile = try {
+                withContext(Dispatchers.IO) { File.createTempFile("viewer_pdf_", ".pdf", context.cacheDir) }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                error = t.message ?: "erro"
+                loading = false
+                return@launch
+            }
             // Saiu da composição a meio: o bloco IO acaba de escrever e só depois
             // lança o cancelamento — o finally abaixo garante que o claro não fica.
             var unlinked = false
@@ -1323,8 +1354,12 @@ private fun PdfViewer(
         onDispose {
             job.cancel()
             // Ao sair do documento liberta já os bitmaps da cache (sem esperar pelo GC).
-            pageCache.snapshot().values.forEach { it.recycle() }
-            pageCache.evictAll()
+            // Esvaziar ANTES de reciclar: um bitmap reciclado tem byteCount 0, o evictAll
+            // ficava com tamanho > 0 e a cache vazia e lançava IllegalStateException
+            // ("sizeOf() is reporting inconsistent results") — a app caía ao sair de um PDF.
+            val pages = pageCache.snapshot().values.toList()
+            runCatching { pageCache.evictAll() }
+            pages.forEach { it.recycle() }
             val r = renderer
             val d = pfd
             // Fecha depois de qualquer página que esteja a meio de renderizar
@@ -1367,7 +1402,24 @@ private fun PdfViewer(
 
     // Leitor (como na web): página atual, miniaturas e fundo de leitura.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val currentPage by remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex + 1 } }
+    // Página atual = a que está a meio da área visível. Com firstVisibleItemIndex a página 1
+    // só "saía" quando desaparecia por inteiro: num PDF curto o scroll acaba antes disso
+    // e o número nunca mudava (nem as últimas páginas eram alcançadas).
+    val currentPage by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val info = listState.layoutInfo
+            val items = info.visibleItemsInfo
+            when {
+                items.isEmpty() -> listState.firstVisibleItemIndex + 1
+                // Fim do documento: é a última página, mesmo que não chegue ao meio.
+                !listState.canScrollForward && listState.canScrollBackward -> items.last().index + 1
+                else -> {
+                    val mid = (info.viewportStartOffset + info.viewportEndOffset - info.afterContentPadding) / 2
+                    (items.firstOrNull { it.offset + it.size >= mid } ?: items.last()).index + 1
+                }
+            }
+        }
+    }
     var readingTheme by remember { mutableStateOf(PdfReaderPrefs.theme(context)) }
     var showPages by remember(fileKey) { mutableStateOf(false) }
     val pageFilter = remember(readingTheme) { pdfThemeFilter(readingTheme) }

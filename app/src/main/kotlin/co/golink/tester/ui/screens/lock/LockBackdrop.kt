@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -41,6 +42,28 @@ object LockBackdrop {
             boxBlur(small, RADIUS, PASSES)
             small.asImageBitmap()
         }
+    }
+
+    /** Duas capturas (já desfocadas) praticamente iguais: o ecrã por trás assentou. */
+    suspend fun similar(a: ImageBitmap, b: ImageBitmap): Boolean = withContext(Dispatchers.Default) {
+        val x = a.asAndroidBitmap()
+        val y = b.asAndroidBitmap()
+        if (x.width != y.width || x.height != y.height) return@withContext false
+        val n = x.width * x.height
+        val px = IntArray(n)
+        val py = IntArray(n)
+        x.getPixels(px, 0, x.width, 0, 0, x.width, x.height)
+        y.getPixels(py, 0, y.width, 0, 0, y.width, y.height)
+        var sum = 0L
+        for (i in 0 until n) {
+            val p = px[i]
+            val q = py[i]
+            sum += kotlin.math.abs(((p shr 16) and 0xff) - ((q shr 16) and 0xff)) +
+                kotlin.math.abs(((p shr 8) and 0xff) - ((q shr 8) and 0xff)) +
+                kotlin.math.abs((p and 0xff) - (q and 0xff))
+        }
+        // Média por canal abaixo de ~2 % (um spinner ou skeleton a animar não conta).
+        sum < n * 3L * 5
     }
 
     /** Box blur separável (3 passagens ≈ gaussiano), no próprio bitmap. */

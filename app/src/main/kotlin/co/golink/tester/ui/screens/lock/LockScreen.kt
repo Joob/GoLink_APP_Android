@@ -224,7 +224,23 @@ fun LockScreen(
         // Espera a camada opaca da janela principal sair (2.º frame do bloqueio) e redesenhar.
         repeat(3) { androidx.compose.runtime.withFrameNanos { } }
         delay(120)
-        backdrop = LockBackdrop.capture(act)
+        // Arranque a frio: a 1.ª captura apanha o splash a meio da transição para o
+        // ecrã inicial (meio claro, meio escuro). Só se mostra a captura quando duas
+        // seguidas são iguais (ecrã assente); até lá o fundo fica opaco. Ao fim de
+        // ~3 s mostra a última de qualquer forma.
+        var last = LockBackdrop.capture(act)
+        var tries = 0
+        while (true) {
+            delay(250)
+            val next = LockBackdrop.capture(act)
+            val stable = last != null && next != null && LockBackdrop.similar(last, next)
+            if (next != null) last = next
+            if (stable || ++tries >= 12) break
+        }
+        backdrop = last
+        // A lista por trás ainda pode acabar de carregar: uma atualização tardia.
+        delay(2000)
+        LockBackdrop.capture(act)?.let { backdrop = it }
     }
     val scrimTint = Color.Black.copy(alpha = if (dark) 0.55f else 0.35f)
     val opaque = MaterialTheme.colorScheme.background
