@@ -93,6 +93,7 @@ fun AdminScreen(
     pane: String,
     onBack: (area: String) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenPane: (String) -> Unit = {},
     accessViewModel: AdminAccessViewModel = hiltViewModel(),
 ) {
     val access by accessViewModel.access.collectAsStateWithLifecycle()
@@ -144,7 +145,7 @@ fun AdminScreen(
         Box(Modifier.fillMaxSize().padding(padding)) {
             AdminGuard(access, pane) {
                 when (pane) {
-                    "dashboard" -> DashboardPane(onOpenUser = onOpenUser)
+                    "dashboard" -> DashboardPane(onOpenUser = onOpenUser, onOpenAnalytics = { onOpenPane("analytics") })
                     "analytics" -> AnalyticsPane()
                     "users" -> AdminUsersPane(onOpenUser = onOpenUser)
                     "invites" -> InviteRegistersPane()

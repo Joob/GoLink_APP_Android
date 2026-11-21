@@ -113,10 +113,24 @@ class DashboardViewModel @Inject constructor(
         val migrationPage: Int = 1,
         val migrationHasMore: Boolean = false,
         val migrationLoading: Boolean = false,
+        // Folha "Quem está online".
+        val online: co.golink.tester.domain.admin.OnlineUsersResponse? = null,
+        val onlineLoading: Boolean = false,
+        val onlineError: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
+
+    fun loadOnline() {
+        if (_state.value.onlineLoading) return
+        _state.update { it.copy(onlineLoading = true) }
+        viewModelScope.launch {
+            repository.onlineUsers()
+                .onSuccess { r -> _state.update { it.copy(online = r, onlineLoading = false, onlineError = false) } }
+                .onFailure { _state.update { it.copy(onlineLoading = false, onlineError = true) } }
+        }
+    }
 
     init {
         load()

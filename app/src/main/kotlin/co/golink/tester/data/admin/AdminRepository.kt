@@ -53,6 +53,8 @@ class AdminRepository @Inject constructor(
 
     suspend fun realtime() = body { api.realtime() }
 
+    suspend fun onlineUsers() = body { api.onlineUsers() }
+
     suspend fun events(range: String) = body { api.events(range) }
 
     // --- Support Team ---

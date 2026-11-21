@@ -27,6 +27,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +66,11 @@ private val OnlineColor = Color(0xFF12B76A)
 private val GuestColor = Color(0xFFF2994A)
 
 @Composable
-fun DashboardPane(onOpenUser: (String) -> Unit = {}, viewModel: DashboardViewModel = hiltViewModel()) {
+fun DashboardPane(
+    onOpenUser: (String) -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
+    viewModel: DashboardViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     when {
         state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -85,7 +91,7 @@ fun DashboardPane(onOpenUser: (String) -> Unit = {}, viewModel: DashboardViewMod
                 Text("Tentar de novo".tr())
             }
         }
-        else -> state.data?.let { DashboardContent(it, state, viewModel, onOpenUser) }
+        else -> state.data?.let { DashboardContent(it, state, viewModel, onOpenUser, onOpenAnalytics) }
     }
 }
 
@@ -95,7 +101,19 @@ private fun DashboardContent(
     state: DashboardViewModel.UiState,
     viewModel: DashboardViewModel,
     onOpenUser: (String) -> Unit,
+    onOpenAnalytics: () -> Unit,
 ) {
+    var showOnline by rememberSaveable { mutableStateOf(false) }
+    if (showOnline) {
+        OnlineUsersSheet(
+            state = state,
+            onRefresh = viewModel::loadOnline,
+            onDismiss = { showOnline = false },
+            onOpenUser = onOpenUser,
+            onOpenRealtime = onOpenAnalytics,
+            dotColor = OnlineColor,
+        )
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -122,7 +140,7 @@ private fun DashboardContent(
         AdminStatGrid(
             listOf(
                 AdminStat("Online".tr(), d.users.online.toString(), Icons.Outlined.Wifi, OnlineColor,
-                    hint = "%d convidados online".tr().format(d.users.guests)),
+                    hint = "%d convidados online".tr().format(d.users.guests), onClick = { showOnline = true }),
                 AdminStat("Utilizadores".tr(), d.users.total.toString(), Icons.Outlined.Group, SettingsColors.Blue,
                     hint = "%d premium".tr().format(d.users.usersPremiumTotal)),
                 AdminStat("Em uso".tr(), d.disk.used ?: "—", Icons.Outlined.Cloud, SettingsColors.Purple),

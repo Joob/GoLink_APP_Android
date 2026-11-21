@@ -33,6 +33,9 @@ interface AdminApi {
     @GET("api/admin/dashboard")
     suspend fun dashboard(@Query("days") days: Int = 45): Response<DashboardResponse>
 
+    @GET("api/admin/dashboard/online")
+    suspend fun onlineUsers(): Response<co.golink.tester.domain.admin.OnlineUsersResponse>
+
     @GET("api/admin/dashboard/newbies")
     suspend fun newbies(): Response<co.golink.tester.domain.admin.AdminUserListResponse>
 

@@ -554,6 +554,7 @@ fun AppNavHost(
                     }
                 },
                 onOpenUser = { id -> navController.navigate(Routes.adminUser(id)) },
+                onOpenPane = { p -> navController.navigate(Routes.admin(p)) },
             )
         }
         composable(

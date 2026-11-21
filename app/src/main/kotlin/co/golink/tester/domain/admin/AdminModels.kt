@@ -25,6 +25,29 @@ data class DashboardUsers(
     val usersPremiumTotal: Int = 0,
 )
 
+/** GET api/admin/dashboard/online — quem está online (cartão "Online"). */
+@Serializable
+data class OnlineUsersResponse(
+    val data: List<OnlineUser> = emptyList(),
+    val total: Int = 0,
+    val guests: Int = 0,
+    @kotlinx.serialization.SerialName("freshness_minutes") val freshnessMinutes: Int = 15,
+)
+
+@Serializable
+data class OnlineUser(
+    val id: String,
+    val name: String? = null,
+    val email: String? = null,
+    val avatar: String? = null,
+    @kotlinx.serialization.SerialName("last_activity_at") val lastActivityAt: String? = null,
+    val sessions: Int = 1,
+    val device: String? = null,
+    val browser: String? = null,
+    val platform: String? = null,
+    @kotlinx.serialization.SerialName("country_code") val countryCode: String? = null,
+)
+
 @Serializable
 data class DashboardDisk(
     val used: String? = null,
