@@ -155,6 +155,8 @@ class RegisterViewModel @Inject constructor(
                         is AuthError.RegistrationDisabled -> _state.update {
                             it.copy(isLoading = false, error = co.golink.tester.ui.i18n.ServerMessages.localize(t.message))
                         }
+                        // Verificação (Turnstile) fechada pelo utilizador: volta ao formulário sem erro.
+                        is AuthError.CaptchaCancelled -> _state.update { it.copy(isLoading = false) }
                         else -> _state.update { it.copy(isLoading = false, error = co.golink.tester.ui.i18n.ServerMessages.localize(t.message)) }
                     }
                 }

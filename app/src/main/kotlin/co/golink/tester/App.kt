@@ -45,6 +45,8 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         co.golink.tester.ui.theme.AppThemeMode.init(this)
         co.golink.tester.ui.theme.AppThemeMode.onUserChange = { mode -> accountPrefsSync.get().themeChanged(mode) }
         co.golink.tester.ui.components.drawer.DrawerPanel.init(this)
+        // «Bloquear capturas de ecrã»: protege todas as janelas da app (diálogos, folhas, menus).
+        co.golink.tester.ui.common.WindowShields.install(this)
         Thread {
             sessionTerminator.get()
             autoBackupSessionGuard.get()

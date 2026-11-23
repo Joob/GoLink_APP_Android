@@ -12,6 +12,8 @@ import co.golink.tester.domain.auth.ValidateOtpRequest
 import co.golink.tester.network.AuthApi
 import javax.inject.Inject
 import javax.inject.Singleton
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.Response
 
 @Singleton
 class AuthRepository @Inject constructor(
@@ -20,6 +22,7 @@ class AuthRepository @Inject constructor(
     private val errorParser: ApiErrorParser,
     private val e2eKeyManager: co.golink.tester.data.encryption.E2EKeyManager,
     private val sessionTerminator: SessionTerminator,
+    private val turnstile: TurnstileChallenge,
 ) {
     /**
      * Email como o servidor o espera: sem espaços nem caracteres invisíveis
@@ -30,14 +33,33 @@ class AuthRepository @Inject constructor(
     private fun normalizeEmail(email: String): String =
         email.replace(Regex("[\\s\\u200B-\\u200D\\u2060\\uFEFF]"), "").lowercase()
 
+    /**
+     * Faz o pedido e, se o servidor responder 422 "captcha necessário" (ver
+     * [TurnstileChallenge.isRequired]), mostra a verificação e repete-o uma vez com o token em
+     * `cf_turnstile_token`. Sem essa resposta fica tudo como antes (nenhuma UI a mais). O token
+     * é de uso único: cada repetição pede um novo. Cancelar → [AuthError.CaptchaCancelled].
+     */
+    private suspend fun <T> withCaptcha(call: suspend (captcha: String?) -> Response<T>): Response<T> {
+        val first = call(null)
+        if (first.code() != 422) return first
+        // O corpo de erro só se lê uma vez: lido aqui e reposto para o errorParser.
+        val type = first.errorBody()?.contentType()
+        val raw = runCatching { first.errorBody()?.string() }.getOrNull().orEmpty()
+        if (!TurnstileChallenge.isRequired(first.code(), raw)) return Response.error(first.code(), raw.toResponseBody(type))
+        val token = turnstile.requestToken() ?: throw AuthError.CaptchaCancelled()
+        return call(token)
+    }
+
     suspend fun checkAccount(email: String): Result<CheckAccountResponse> = runCatching {
-        val response = api.checkAccount(CheckAccountRequest(email = normalizeEmail(email)))
+        val body = CheckAccountRequest(email = normalizeEmail(email))
+        val response = withCaptcha { api.checkAccount(body.copy(cf_turnstile_token = it)) }
         if (!response.isSuccessful) throw errorParser.parse(response)
         response.body() ?: throw AuthError.Unknown("Resposta vazia")
     }.recoverCatching { throw errorParser.fromThrowable(it) }
 
     suspend fun login(email: String, password: String): Result<Unit> = runCatching {
-        val response = api.login(LoginRequest(email = normalizeEmail(email), password = password))
+        val body = LoginRequest(email = normalizeEmail(email), password = password)
+        val response = withCaptcha { api.login(body.copy(cf_turnstile_token = it)) }
         if (!response.isSuccessful) throw errorParser.parse(response)
         val token = response.body()?.data?.token
             ?: throw AuthError.Unknown("Sem token na resposta")
@@ -52,15 +74,14 @@ class AuthRepository @Inject constructor(
         invitationToken: String? = null,
     /** Devolve se é preciso confirmar o email (null = servidor não indica). */
     ): Result<Boolean?> = runCatching {
-        val response = api.register(
-            RegisterRequest(
-                name = name,
-                email = normalizeEmail(email),
-                password = password,
-                password_confirmation = passwordConfirmation,
-                invitation_token = invitationToken,
-            )
+        val body = RegisterRequest(
+            name = name,
+            email = normalizeEmail(email),
+            password = password,
+            password_confirmation = passwordConfirmation,
+            invitation_token = invitationToken,
         )
+        val response = withCaptcha { api.register(body.copy(cf_turnstile_token = it)) }
         if (!response.isSuccessful) {
             val parsed = errorParser.parse(response)
             if (response.code() == 401) throw AuthError.RegistrationDisabled(parsed.message ?: "Registo desactivado")
@@ -70,7 +91,8 @@ class AuthRepository @Inject constructor(
     }.recoverCatching { throw errorParser.fromThrowable(it) }
 
     suspend fun recoverPassword(email: String): Result<Unit> = runCatching {
-        val response = api.recoverPassword(ForgotPasswordRequest(email = normalizeEmail(email)))
+        val body = ForgotPasswordRequest(email = normalizeEmail(email))
+        val response = withCaptcha { api.recoverPassword(body.copy(cf_turnstile_token = it)) }
         if (!response.isSuccessful) throw errorParser.parse(response)
     }.recoverCatching { throw errorParser.fromThrowable(it) }
 

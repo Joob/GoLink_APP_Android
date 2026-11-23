@@ -82,6 +82,23 @@ class AppSecurityPreferences @Inject constructor(
         get() = prefs.getBoolean("hide_in_recents", true)
         set(value) = prefs.edit { putBoolean("hide_in_recents", value) }
 
+    private val blockCapturesState = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("block_captures", true))
+
+    /** Para a MainActivity e as janelas próprias (diálogos) reagirem logo à mudança. */
+    val blockCapturesFlow: kotlinx.coroutines.flow.StateFlow<Boolean> get() = blockCapturesState
+
+    /**
+     * Bloquear capturas em toda a app (FLAG_SECURE + conteúdo fora do alcance de assistentes
+     * e de serviços de acessibilidade que não sejam ferramentas de acessibilidade). Ligado por
+     * defeito e independente do bloqueio da app; as áreas secretas ficam sempre bloqueadas.
+     */
+    var blockCaptures: Boolean
+        get() = blockCapturesState.value
+        set(value) {
+            prefs.edit { putBoolean("block_captures", value) }
+            blockCapturesState.value = value
+        }
+
     /** Em cache depois da 1.ª leitura (não decifra a cada recomposição). */
     val hasPinSet: Boolean
         get() = pinSetCache ?: (encryptedPrefs.getString(KEY_V2, null) != null ||

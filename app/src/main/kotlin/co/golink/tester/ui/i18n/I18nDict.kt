@@ -184,6 +184,17 @@ object I18nDict {
         r("Sem ligação", "No connection", "Pas de connexion", "Sin conexión"),
         r("Sem ligação ao servidor. Tenta novamente.", "No connection to the server. Try again.", "Pas de connexion au serveur. Réessayez.", "Sin conexión con el servidor. Inténtalo de nuevo."),
         r("Sem ligação ao servidor (%s).", "No connection to the server (%s).", "Pas de connexion au serveur (%s).", "Sin conexión con el servidor (%s)."),
+
+        // Bloquear capturas de ecrã (Definições › Segurança › Privacidade)
+        r("Bloquear capturas de ecrã", "Block screen captures", "Bloquer les captures d'écran", "Bloquear capturas de pantalla"),
+        r("Sem capturas nem gravação do ecrã, e os assistentes não leem o que está na app.", "No screenshots or screen recording, and assistants can't read what's in the app.", "Ni captures ni enregistrement de l'écran, et les assistants ne lisent pas le contenu de l'app.", "Sin capturas ni grabación de pantalla, y los asistentes no leen lo que hay en la app."),
+        r("Desligado: permite capturas e gravação do ecrã e deixa os assistentes lerem o que está na app.", "Off: allows screenshots and screen recording, and lets assistants read what's in the app.", "Désactivé : autorise les captures et l'enregistrement de l'écran, et laisse les assistants lire le contenu de l'app.", "Desactivado: permite capturas y grabación de pantalla, y deja que los asistentes lean lo que hay en la app."),
+
+        // Verificação Turnstile a pedido do servidor (entrar, registo, recuperar password)
+        r("Verificação de segurança", "Security check", "Vérification de sécurité", "Verificación de seguridad"),
+        r("Confirma que és uma pessoa para continuar.", "Confirm you're a person to continue.", "Confirmez que vous êtes une personne pour continuer.", "Confirma que eres una persona para continuar."),
+        r("Não foi possível carregar a verificação.", "Couldn't load the check.", "Impossible de charger la vérification.", "No se pudo cargar la verificación."),
+        r("Não foi possível concluir a verificação.", "Couldn't complete the check.", "Impossible de terminer la vérification.", "No se pudo completar la verificación."),
         r("Sessão por validar. Volta a entrar na conta.", "Session not verified. Sign in again.", "Session non vérifiée. Reconnectez-vous.", "Sesión sin verificar. Vuelve a iniciar sesión."),
         r("Os dados de encriptação no servidor estão inválidos.", "The encryption data on the server is invalid.", "Les données de chiffrement sur le serveur sont invalides.", "Los datos de cifrado en el servidor no son válidos."),
         r("Falha ao preparar a encriptação neste dispositivo (%s).", "Failed to set up encryption on this device (%s).", "Échec de la configuration du chiffrement sur cet appareil (%s).", "Error al preparar el cifrado en este dispositivo (%s)."),

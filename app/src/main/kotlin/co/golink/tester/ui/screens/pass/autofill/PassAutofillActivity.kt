@@ -123,6 +123,7 @@ class PassAutofillActivity : FragmentActivity() {
     @Inject lateinit var bio: PassBiometricStore
     @Inject lateinit var prefs: PassPrefs
     @Inject lateinit var appLock: AppLockManager
+    @Inject lateinit var securityPrefs: co.golink.tester.data.settings.AppSecurityPreferences
 
     private lateinit var mode: String
     private lateinit var target: PassAutofillTarget
@@ -136,7 +137,15 @@ class PassAutofillActivity : FragmentActivity() {
             finish()
             return
         }
-        if (prefs.blockScreens) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Segura com «Bloquear capturas de ecrã» (app toda) OU com a definição do Pass.
+        val blockAll = securityPrefs.blockCaptures
+        if (blockAll || prefs.blockScreens) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Com a definição geral: o mesmo escudo da MainActivity (acessibilidade, captura de
+        // conteúdo, toques tapados) e sem sobreposições de outras apps por cima.
+        co.golink.tester.ui.common.WindowShields.shield(window.decorView)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            runCatching { window.setHideOverlayWindows(blockAll) }
+        }
         target = PassAutofillTarget(
             packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty(),
             webDomain = intent.getStringExtra(EXTRA_DOMAIN),

@@ -39,6 +39,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- «Bloquear capturas de ecrã»: esconde as sobreposições de outras apps enquanto a
+         app está visível (Window.setHideOverlayWindows, Android 12+). Permissão normal. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+
     <!-- Pass/autofill: ver a assinatura dos browsers de confiança (PassTrustedBrowsers).
          Sem isto, no Android 11+ o pacote fica invisível e hasSigningCertificate dá false. -->
     <queries>

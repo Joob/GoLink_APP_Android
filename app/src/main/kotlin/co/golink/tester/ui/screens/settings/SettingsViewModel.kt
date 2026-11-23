@@ -98,6 +98,7 @@ data class SettingsUiState(
     val pinEnabled: Boolean = false,
     val lockDelayMs: Long = 0L,
     val hideInRecents: Boolean = true,
+    val blockCaptures: Boolean = true,
     val twoFactorEnabled: Boolean = false,
     val newTokenPlaintext: String? = null,
     val isCreatingToken: Boolean = false,
@@ -175,6 +176,7 @@ class SettingsViewModel @Inject constructor(
                 pinEnabled = securityPrefs.pinEnabled,
                 lockDelayMs = securityPrefs.lockDelayMs,
                 hideInRecents = securityPrefs.hideInRecents,
+                blockCaptures = securityPrefs.blockCaptures,
             )
         }
         viewModelScope.launch {
@@ -722,6 +724,12 @@ class SettingsViewModel @Inject constructor(
     fun setHideInRecents(on: Boolean) {
         securityPrefs.hideInRecents = on
         _state.update { it.copy(hideInRecents = on) }
+    }
+
+    /** A MainActivity e os diálogos seguem o fluxo das preferências: aplica-se logo. */
+    fun setBlockCaptures(on: Boolean) {
+        securityPrefs.blockCaptures = on
+        _state.update { it.copy(blockCaptures = on) }
     }
 
     @OptIn(coil.annotation.ExperimentalCoilApi::class)

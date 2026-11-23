@@ -20,4 +20,7 @@ sealed class AuthError(message: String) : Exception(message) {
     class Network(message: String) : AuthError(message)
     class Server(val statusCode: Int, message: String) : AuthError("$message (HTTP $statusCode)")
     class Unknown(message: String) : AuthError(message)
+
+    /** O servidor pediu a verificação (Turnstile) e o utilizador fechou-a: não é um erro para mostrar. */
+    class CaptchaCancelled(message: String = "Verificação cancelada") : AuthError(message)
 }

@@ -238,6 +238,7 @@ fun LegacySheet(
             )
         },
     ) {
+        co.golink.tester.ui.common.WindowShield()
         Column(Modifier.imePadding().navigationBarsPadding()) {
             Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp)) { header() }
             Column(

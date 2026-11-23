@@ -81,6 +81,7 @@ fun PassStepUpDialog(
     val danger = MaterialTheme.colorScheme.error
 
     Dialog(onDismissRequest = { if (!saving) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        co.golink.tester.ui.common.WindowShield()
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             shape = RoundedCornerShape(24.dp),

@@ -41,6 +41,11 @@ class ForgotPasswordViewModel @Inject constructor(
             authRepository.recoverPassword(s.email)
                 .onSuccess { _state.update { it.copy(isLoading = false, sent = true) } }
                 .onFailure { t ->
+                    // Verificação (Turnstile) fechada pelo utilizador: volta ao formulário sem erro.
+                    if (t is AuthError.CaptchaCancelled) {
+                        _state.update { it.copy(isLoading = false) }
+                        return@onFailure
+                    }
                     val raw = (t as? AuthError.Validation)?.fields?.values?.firstOrNull()?.firstOrNull() ?: t.message
                     _state.update { it.copy(isLoading = false, error = co.golink.tester.ui.i18n.ServerMessages.localize(raw) ?: "Erro".tr()) }
                 }

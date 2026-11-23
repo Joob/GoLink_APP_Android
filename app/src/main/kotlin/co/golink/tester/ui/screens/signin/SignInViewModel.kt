@@ -71,7 +71,8 @@ class SignInViewModel @Inject constructor(
                     _state.update { it.copy(isLoading = false, loginSucceeded = true) }
                 }
                 .onFailure { t ->
-                    _state.update { it.copy(isLoading = false, error = readableError(t)) }
+                    // Verificação (Turnstile) fechada pelo utilizador: volta ao formulário sem erro.
+                    _state.update { it.copy(isLoading = false, error = if (t is AuthError.CaptchaCancelled) null else readableError(t)) }
                 }
         }
     }

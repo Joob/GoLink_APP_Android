@@ -142,9 +142,10 @@ class PassViewModel @Inject constructor(
     // ---- Clipboard -----------------------------------------------------------
 
     fun copy(label: String, value: String, sensitive: Boolean = true) {
-        val clear = state.value.settings.clipboardClear
+        // Sempre com prazo: «Nunca» já não existe (0 guardado = opção mais longa).
+        val clear = state.value.settings.clipboardClearSeconds
         if (!clipboard.copy(label, value, sensitive, clear)) { toast(pt("copy_failed")); return }
-        toast(if (sensitive && clear > 0) pt("copied_clear", "what" to label, "s" to clear) else pt("copied", "what" to label))
+        toast(if (sensitive) pt("copied_clear", "what" to label, "s" to clear) else pt("copied", "what" to label))
     }
 
     // ---- Itens ---------------------------------------------------------------

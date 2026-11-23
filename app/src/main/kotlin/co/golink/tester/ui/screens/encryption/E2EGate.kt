@@ -262,6 +262,7 @@ fun E2EGate(viewModel: E2EGateViewModel = hiltViewModel()) {
     // FLAG_SECURE no próprio diálogo: passphrase e recovery key fora de screenshots,
     // gravações de ecrã e miniaturas dos recentes, seja qual for a definição da app.
     Dialog(onDismissRequest = { viewModel.dismiss() }, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+        co.golink.tester.ui.common.WindowShield(always = true)
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().padding(20.dp)) {
                 when (mode) {

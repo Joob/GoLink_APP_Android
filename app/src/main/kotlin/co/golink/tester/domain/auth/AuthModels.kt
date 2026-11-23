@@ -6,6 +6,8 @@ import kotlinx.serialization.Serializable
 data class LoginRequest(
     val email: String,
     val password: String,
+    /** Token do Turnstile: só vai quando o servidor o pediu (422) — ver TurnstileChallenge. */
+    val cf_turnstile_token: String? = null,
 )
 
 @Serializable
@@ -15,11 +17,13 @@ data class RegisterRequest(
     val password: String,
     val password_confirmation: String,
     val invitation_token: String? = null,
+    val cf_turnstile_token: String? = null,
 )
 
 @Serializable
 data class CheckAccountRequest(
     val email: String,
+    val cf_turnstile_token: String? = null,
 )
 
 @Serializable
@@ -34,6 +38,7 @@ data class CheckAccountResponse(
 @Serializable
 data class ForgotPasswordRequest(
     val email: String,
+    val cf_turnstile_token: String? = null,
 )
 
 @Serializable

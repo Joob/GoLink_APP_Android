@@ -84,7 +84,16 @@ data class PassFolder(val id: String, val name: String)
 
 /** Preferências do cofre (guardadas em claro no servidor, PassVault::DEFAULT_SETTINGS). */
 data class PassSettings(val lockAfter: Int = 5, val clipboardClear: Int = 30, val reprompt: Boolean = false) {
+    /**
+     * Segundos até limpar o clipboard. A app deixou de ter «Nunca»: um 0 guardado (cofre antigo
+     * ou escolhido na web) vale a opção mais longa; o valor do servidor só muda se o utilizador escolher outro.
+     */
+    val clipboardClearSeconds: Int get() = if (clipboardClear <= 0) CLIPBOARD_CLEAR_OPTIONS.last() else clipboardClear
+
     companion object {
+        /** Opções do seletor (segundos), da mais curta à mais longa. */
+        val CLIPBOARD_CLEAR_OPTIONS = listOf(30, 60)
+
         fun from(o: JsonObject?): PassSettings = PassSettings(
             lockAfter = o?.int("lock_after") ?: 5,
             clipboardClear = o?.int("clipboard_clear") ?: 30,

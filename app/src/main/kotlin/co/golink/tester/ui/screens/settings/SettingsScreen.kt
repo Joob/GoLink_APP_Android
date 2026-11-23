@@ -464,6 +464,8 @@ fun SettingsScreen(
                     onSetLockDelay = viewModel::setLockDelay,
                     hideInRecents = state.hideInRecents,
                     onSetHideInRecents = viewModel::setHideInRecents,
+                    blockCaptures = state.blockCaptures,
+                    onSetBlockCaptures = viewModel::setBlockCaptures,
                     onClearCache = viewModel::clearCache,
                     cacheBytes = state.cacheBytes,
                     onLoadCacheSize = viewModel::loadCacheSize,
@@ -2177,6 +2179,8 @@ private fun AppSecurityPane(
     onSetLockDelay: (Long) -> Unit,
     hideInRecents: Boolean,
     onSetHideInRecents: (Boolean) -> Unit,
+    blockCaptures: Boolean,
+    onSetBlockCaptures: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     cacheBytes: Long?,
     onLoadCacheSize: () -> Unit,
@@ -2469,8 +2473,25 @@ private fun AppSecurityPane(
                 }
             }
 
-            PaneSection("Privacidade".tr())
-            PaneCard(padded = false) {
+        }
+
+        PaneSection("Privacidade".tr())
+        PaneCard(padded = false) {
+            // Não depende do bloqueio da app. Ligado: FLAG_SECURE em toda a app e conteúdo fora do
+            // alcance de assistentes (MainActivity.applyPrivacyMode). Desligado: fica como antes
+            // (Pass, 2FA e chaves continuam sempre bloqueados).
+            SettingsToggleRow(
+                title = "Bloquear capturas de ecrã".tr(),
+                subtitle = if (blockCaptures) {
+                    "Sem capturas nem gravação do ecrã, e os assistentes não leem o que está na app.".tr()
+                } else {
+                    "Desligado: permite capturas e gravação do ecrã e deixa os assistentes lerem o que está na app.".tr()
+                },
+                checked = blockCaptures,
+                onCheckedChange = onSetBlockCaptures,
+                showDivider = lockOn,
+            )
+            if (lockOn) {
                 // Com «Agora» a app bloqueia ao sair e fica sempre oculta (MainActivity.applyPrivacyMode):
                 // o interruptor aparece ligado e fixo em vez de parecer que desliga.
                 val forced = lockDelayMs <= 0L

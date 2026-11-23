@@ -88,6 +88,8 @@ fun CreateSheetScaffold(
             )
         },
     ) {
+        // Janela própria: segue «Bloquear capturas de ecrã» (a folha do 2FA do Pass mostra a chave).
+        co.golink.tester.ui.common.WindowShield()
         Column(Modifier.imePadding()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

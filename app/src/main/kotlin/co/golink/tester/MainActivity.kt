@@ -33,6 +33,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     @Inject lateinit var logger: AppLogger
     @Inject lateinit var legacyCheckin: co.golink.tester.data.legacy.LegacyCheckin
     @Inject lateinit var sessionManager: co.golink.tester.data.auth.SessionManager
+    @Inject lateinit var turnstile: co.golink.tester.data.auth.TurnstileChallenge
+    @Inject lateinit var backendUrl: co.golink.tester.data.config.BackendUrlHolder
 
     // Sem esta permissão (Android 13+) o NotificationManager.notify() é ignorado
     // em silêncio → downloads (single, zip e foreground service) não mostram
@@ -107,6 +109,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         applyPrivacyMode()
         // Ecrãs seguros (Pass) a entrar/sair: recalcula o FLAG_SECURE.
         lifecycleScope.launch { SecureScreens.active.collect { applyPrivacyMode() } }
+        // «Bloquear capturas de ecrã» mudado nas Definições: aplica logo.
+        lifecycleScope.launch { securityPrefs.blockCapturesFlow.collect { applyPrivacyMode() } }
         // PIN/biometria aceites: o check-in pendente deste arranque conta agora.
         lifecycleScope.launch { lockManager.locked.collect { maybeLegacyCheckin() } }
         setContent {
@@ -117,6 +121,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     co.golink.tester.ui.components.ConnectivityBanner(
                         modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopCenter),
                     )
+                    // Verificação (Turnstile) quando o servidor a pede em entrar/registo/recuperar password.
+                    co.golink.tester.ui.components.TurnstileChallengeHost(turnstile, backendUrl)
                 }
             }
         }
@@ -124,8 +130,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     // Android 13+: só a miniatura dos recentes fica em branco (capturas continuam).
     // Antes do 13 não há alternativa ao FLAG_SECURE (bloqueia também capturas).
-    // O FLAG_SECURE é decidido só aqui: modo privado OU um ecrã seguro ativo (Pass).
+    // O FLAG_SECURE é decidido só aqui: «Bloquear capturas de ecrã» (ligado por defeito, a app
+    // toda, qualquer Android) OU modo privado OU um ecrã seguro ativo (Pass).
     private fun applyPrivacyMode() {
+        val block = securityPrefs.blockCaptures
         val hide = lockManager.hideInRecents || lockManager.locksOnLeave
         val legacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         if (!legacy) {
@@ -133,10 +141,17 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             // ao voltar o sistema mostra o splash em vez do conteúdo.
             setRecentsScreenshotEnabled(!hide)
         }
-        if (SecureScreens.active.value > 0 || (legacy && hide)) {
+        if (block || SecureScreens.active.value > 0 || (legacy && hide)) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        // Assistentes e agentes que leem ou conduzem o ecrã: conteúdo só para ferramentas de
+        // acessibilidade (TalkBack), fora da captura de conteúdo e sem toques por baixo de sobreposições.
+        co.golink.tester.ui.common.WindowShields.shield(window.decorView)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Enquanto a atividade está visível (também por baixo de folhas e diálogos).
+            runCatching { window.setHideOverlayWindows(block) }
         }
     }
 

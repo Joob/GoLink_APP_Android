@@ -74,7 +74,7 @@ internal fun uninstallPageBridge(view: WebView, portName: String, legacyName: St
 }
 
 /** "https://host[:porta]" do site da página, com e sem www (como em [sameSite]). */
-private fun siteOrigins(page: Uri): Set<String> {
+internal fun siteOrigins(page: Uri): Set<String> {
     val scheme = page.scheme ?: return emptySet()
     val host = page.host?.removePrefix("www.") ?: return emptySet()
     val port = if (page.port != -1) ":${page.port}" else ""

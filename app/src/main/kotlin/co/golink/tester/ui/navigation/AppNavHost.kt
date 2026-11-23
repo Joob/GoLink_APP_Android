@@ -947,9 +947,12 @@ fun AppNavHost(
                 dismissOnClickOutside = false,
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false,
+                // Sempre segura, seja qual for «Bloquear capturas de ecrã».
+                securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn,
             ),
         ) {
             LockWindowSetup()
+            co.golink.tester.ui.common.WindowShield(always = true)
             // Chave no alvo: voltar a bloquear durante o fade de saída também tira a camada.
             androidx.compose.runtime.LaunchedEffect(lockVisible.targetState) {
                 if (!lockVisible.targetState) return@LaunchedEffect
@@ -974,12 +977,11 @@ fun AppNavHost(
  * Janela do bloqueio: ecrã inteiro, sem escurecer nem animar a entrada. O fundo
  * (opaco → captura desfocada) é do LockScreen e tapa também folhas/popups; sem
  * FLAG_BLUR_BEHIND (fraco, irregular entre fabricantes e caro na GPU a cada frame).
- * Herda o FLAG_SECURE da atividade.
+ * FLAG_SECURE sempre (não depende da definição nem da atividade).
  */
 @Composable
 private fun LockWindowSetup() {
     val view = androidx.compose.ui.platform.LocalView.current
-    val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
     androidx.compose.runtime.SideEffect {
         val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
         window.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
@@ -1001,15 +1003,9 @@ private fun LockWindowSetup() {
         window.setWindowAnimations(0)
         window.setDimAmount(0f)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        val secure = ((activity?.window?.attributes?.flags ?: 0) and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0
-        if (secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // Já vem do securePolicy do Dialog; repetido aqui porque este bloco mexe nos atributos da janela.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
-}
-
-private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
-    is android.app.Activity -> this
-    is android.content.ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** tester.golink.co só no debug: no release a MainActivity (exported) não aceita esse host. */

@@ -211,6 +211,7 @@ fun LegacyFormDialog(
 ) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        co.golink.tester.ui.common.WindowShield()
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -601,6 +602,7 @@ private fun MessageDialog(editing: LegacyItem?, legacy: LegacyState, busy: Boole
     val canSave = !busy && !loading && subject.isNotBlank() && body.isNotEmpty()
 
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        co.golink.tester.ui.common.WindowShield()
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
                 // Topo: ‹ Message 🗑

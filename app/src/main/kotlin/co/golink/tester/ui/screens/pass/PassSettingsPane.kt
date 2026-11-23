@@ -137,9 +137,10 @@ fun PassSettingsPane(vm: PassViewModel, state: PassState, bioAvailable: Boolean,
             )
 
             PassSectionLabel(pt("clear_after_short"))
+            // Sem «Nunca»: um segredo copiado não fica no clipboard para sempre (0 guardado = a mais longa).
             PassSegmented(
-                options = listOf(30, 60, 0).map { it.toString() to when (it) { 30 -> "30 s"; 60 -> pt("n_min", "n" to 1); else -> pt("never") } },
-                selected = s.clipboardClear.toString(),
+                options = co.golink.tester.data.pass.PassSettings.CLIPBOARD_CLEAR_OPTIONS.map { it.toString() to if (it < 60) "$it s" else pt("n_min", "n" to it / 60) },
+                selected = s.clipboardClearSeconds.toString(),
                 onSelect = { vm.saveSettings(s.copy(clipboardClear = it.toInt())) },
             )
 
