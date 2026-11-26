@@ -68,8 +68,8 @@ class E2EGateViewModel @Inject constructor(
     var error by mutableStateOf<String?>(null); private set
     /** Incrementa a cada falha: dispara o shake do campo (mesmo erro repetido). */
     var errorPulse by mutableStateOf(0); private set
-    /** "Manter desbloqueado neste dispositivo" (14 dias), como na web. */
-    var keepUnlocked by mutableStateOf(true)
+    /** "Manter desbloqueado neste dispositivo" até 24 horas; opt-in, como na web. */
+    var keepUnlocked by mutableStateOf(false)
 
     /** Ao entrar no ecrã autenticado: se já desbloqueado, nada; senão pede. */
     fun start() {
@@ -187,6 +187,7 @@ class E2EGateViewModel @Inject constructor(
                 return@run back
             }
             changeToken = null
+            if (keepUnlocked) keys.rememberOnDevice() else keys.forgetDevice()
             val finish: () -> Unit = { mode = GateMode.Done }
             finish
         }
@@ -453,8 +454,8 @@ private fun SecretContent(
             ) {
                 androidx.compose.material3.Checkbox(checked = viewModel.keepUnlocked, onCheckedChange = { viewModel.keepUnlocked = it })
                 Column {
-                    Text("Manter desbloqueado neste dispositivo".tr(), style = MaterialTheme.typography.bodyMedium)
-                    Text("Durante 7 dias ou até terminares sessão.".tr(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Manter desbloqueado neste dispositivo até 24 horas".tr(), style = MaterialTheme.typography.bodyMedium)
+                    Text("Ou até terminares sessão.".tr(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

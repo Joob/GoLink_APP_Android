@@ -371,7 +371,7 @@ private fun UploadRow(
             contentAlignment = Alignment.Center,
         ) {
             // Badge da extensão (APK, JSON, PDF…), como no painel da web.
-            val ext = task.name.substringAfterLast('.', "").take(4).uppercase()
+            val ext = co.golink.tester.domain.files.extOf(task.name).take(4).uppercase()
             if (!isFailed && ext.isNotEmpty()) {
                 Text(ext, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Icon(

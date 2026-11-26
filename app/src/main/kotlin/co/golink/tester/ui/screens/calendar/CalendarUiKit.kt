@@ -218,7 +218,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
 
 /** Rótulo e cor do tipo de ficheiro (fileBadge em calendarForm.js). */
 fun fileKind(name: String, mime: String?): Pair<String, Color> {
-    val ext = name.substringAfterLast('.', "").lowercase()
+    val ext = co.golink.tester.domain.files.extOf(name).lowercase()
     val m = mime.orEmpty()
     return when {
         m.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "svg") -> "IMG" to Color(0xFF7C3AED)

@@ -89,7 +89,20 @@ data class ShareDialogState(
     val emailDialogVisible: Boolean,
     // E2E: chave (#k=) ainda a ser preparada em fundo → bloquear copiar/QR/email.
     val keyPending: Boolean = false,
+    // Erro / confirmação mostrados dentro da folha.
+    val error: String? = null,
+    val notice: String? = null,
+    // Muda quando "Guardar alterações" teve sucesso: só então se sai do formulário.
+    val savedTick: Int = 0,
 )
+
+/** Password do link: o servidor recusa menos de 6 caracteres (422). */
+private const val MIN_LINK_PASSWORD = 6
+
+private fun parseEmails(text: String): List<String> =
+    text.split(",", ";", "\n", " ").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+private fun isEmail(value: String): Boolean = android.util.Patterns.EMAIL_ADDRESS.matcher(value).matches()
 
 private enum class ShareTab { Link, People }
 
@@ -103,7 +116,7 @@ private enum class ShareTab { Link, People }
 fun ShareDialog(
     state: ShareDialogState,
     onDismiss: () -> Unit,
-    onCreate: (password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?) -> Unit,
+    onCreate: (password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, emails: List<String>) -> Unit,
     onUpdate: (password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, protected: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onCopy: (String) -> Unit,
     onShowQr: () -> Unit,
@@ -121,6 +134,10 @@ fun ShareDialog(
     // Com partilha: "Link pronto"; "Definições do link" abre o formulário.
     var editing by remember { mutableStateOf(false) }
     val showReady = share != null && !editing && tab == ShareTab.Link
+    // Guardar: o formulário só fecha quando o servidor confirma — em erro fica
+    // aberto, com o que foi escrito (a password nova não se perde).
+    val tick0 = remember { state.savedTick }
+    LaunchedEffect(state.savedTick) { if (state.savedTick != tick0) editing = false }
 
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     androidx.compose.material3.ModalBottomSheet(
@@ -144,6 +161,9 @@ fun ShareDialog(
                     share = share!!,
                     sendingEmail = state.sendingEmail,
                     keyPending = state.keyPending,
+                    isWorking = state.isWorking,
+                    error = state.error,
+                    notice = state.notice,
                     onCopy = {
                         val link = share.link ?: return@LinkReadyView
                         co.golink.tester.ui.common.copyLinkToClipboard(context, "share-link", link)
@@ -172,8 +192,9 @@ fun ShareDialog(
                         share = share,
                         isFolder = isFolder,
                         isWorking = state.isWorking,
+                        error = state.error,
                         onCreate = onCreate,
-                        onUpdate = { p, perm, m, d, v, prot -> onUpdate(p, perm, m, d, v, prot); editing = false },
+                        onUpdate = onUpdate,
                     )
                     ShareTab.People -> SharePeopleTab(config = people!!, onDone = onDismiss)
                 }
@@ -184,27 +205,9 @@ fun ShareDialog(
     if (state.emailDialogVisible) {
         EmailRecipientsDialog(
             onDismiss = { onShowEmailDialog(false) },
-            onConfirm = { emails ->
-                // E2E: o email do servidor levaria o link SEM a chave (#k=) — o
-                // servidor não a conhece. Para partilhas cifradas (o link já traz
-                // #k=) abre-se um rascunho no cliente de email do utilizador com o
-                // link completo; a chave nunca sai do dispositivo. Igual à web.
-                val link = state.share?.link
-                if (link != null && link.contains("#k=")) {
-                    val subject = "Partilharam algo contigo".tr()
-                    val body = "Abre este link para ver (a chave de desencriptação vai incluída no link):".tr() + "\n\n" + link
-                    val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO).apply {
-                        data = android.net.Uri.parse("mailto:")
-                        putExtra(android.content.Intent.EXTRA_EMAIL, emails.toTypedArray())
-                        putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
-                        putExtra(android.content.Intent.EXTRA_TEXT, body)
-                    }
-                    runCatching { context.startActivity(intent) }
-                    onShowEmailDialog(false)
-                } else {
-                    onSendEmail(emails)
-                }
-            },
+            // É o servidor que envia (como na web), com o link completo: nas
+            // partilhas cifradas o link leva a chave (#k=). Nenhuma app de email abre.
+            onConfirm = onSendEmail,
         )
     }
 }
@@ -375,11 +378,14 @@ private fun ShareForm(
     share: ShareInfo?,
     isFolder: Boolean,
     isWorking: Boolean,
-    onCreate: (password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?) -> Unit,
+    error: String?,
+    onCreate: (password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, emails: List<String>) -> Unit,
     onUpdate: (password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, protected: Boolean) -> Unit,
 ) {
     val key = share?.token
-    var permission by remember(key) { mutableStateOf(share?.permission?.takeIf { it.isNotBlank() } ?: "viewer") }
+    // Partilha antiga sem permissão gravada = ver e transferir (como a web): assumir
+    // "só ver" tirava o download ao guardar qualquer outra opção.
+    var permission by remember(key) { mutableStateOf(share?.permission?.takeIf { it.isNotBlank() } ?: if (share != null) "visitor" else "viewer") }
     var hasPassword by remember(key) { mutableStateOf(share?.protected == true) }
     var password by remember(key) { mutableStateOf("") }
     var hasExpiration by remember(key) { mutableStateOf((share?.expireInMinutes ?: 0) > 0) }
@@ -395,8 +401,20 @@ private fun ShareForm(
     val effViews = viewLimit.takeIf { hasViewLimit && !isFolder }
     val expirationLabel = EXPIRATION_OPTIONS.firstOrNull { it.first == expirationMinutes }?.second
 
-    val valid = !isWorking &&
-        !(hasPassword && share?.protected != true && password.isBlank()) &&
+    // Enviar por email ao criar (como na web).
+    var sendEmail by remember(key) { mutableStateOf(false) }
+    var emailText by remember(key) { mutableStateOf("") }
+    val emails = parseEmails(emailText)
+    val badEmail = emails.firstOrNull { !isEmail(it) }
+    val tooManyEmails = emails.size > co.golink.tester.data.share.ShareRepository.MAX_EMAILS
+    val emailsOk = !sendEmail || share != null || (emails.isNotEmpty() && badEmail == null && !tooManyEmails)
+
+    // Password nova: obrigatória ao proteger pela primeira vez; mínimo 6 sempre que se escreve uma.
+    val passwordRequired = hasPassword && share?.protected != true
+    val passwordShort = hasPassword && password.isNotEmpty() && password.length < MIN_LINK_PASSWORD
+    val passwordOk = !hasPassword || (!passwordShort && (!passwordRequired || password.isNotEmpty()))
+
+    val valid = !isWorking && passwordOk && emailsOk &&
         (!hasDownloadLimit || !downloadsApply || effDownloadLimit != null)
 
     Column {
@@ -451,6 +469,13 @@ private fun ShareForm(
                         label = { Text((if (share?.protected == true) "Nova password" else "Password").tr()) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        isError = passwordShort,
+                        supportingText = {
+                            Text(
+                                if (share?.protected == true && password.isEmpty()) "Deixa em branco para manter a password atual".tr()
+                                else "Mínimo %d caracteres".tr().format(MIN_LINK_PASSWORD),
+                            )
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -504,6 +529,38 @@ private fun ShareForm(
                 }
             }
 
+            if (share == null) {
+                Spacer(Modifier.height(18.dp))
+                SectionLabel("Enviar".tr())
+                ProtectionRow(
+                    icon = Icons.Outlined.MailOutline,
+                    label = "Enviar por email".tr(),
+                    value = null,
+                    checked = sendEmail,
+                    onCheckedChange = { sendEmail = it },
+                ) {
+                    OutlinedTextField(
+                        value = emailText,
+                        onValueChange = { emailText = it },
+                        label = { Text("Destinatários".tr()) },
+                        placeholder = { Text("a@b.com, c@d.com") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        isError = badEmail != null || tooManyEmails,
+                        supportingText = {
+                            Text(
+                                when {
+                                    tooManyEmails -> "%d de %d no máximo".tr().format(emails.size, co.golink.tester.data.share.ShareRepository.MAX_EMAILS)
+                                    badEmail != null -> "Email inválido: %s".tr().format(badEmail)
+                                    else -> "Envia o link a um ou mais destinatários, separados por vírgula".tr()
+                                },
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             Text(
                 formSummary(permission, hasPassword, expirationLabel.takeIf { hasExpiration }, effViews, effDownloadLimit),
@@ -518,12 +575,13 @@ private fun ShareForm(
             Spacer(Modifier.height(16.dp))
         }
 
+        error?.let { ShareMessage(it, isError = true); Spacer(Modifier.height(10.dp)) }
         Button(
             onClick = {
                 val pwd = password.takeIf { hasPassword && it.isNotBlank() }
                 val minutes = expirationMinutes.takeIf { hasExpiration }
                 if (share == null) {
-                    onCreate(pwd, permission, minutes, effDownloadLimit, effViews)
+                    onCreate(pwd, permission, minutes, effDownloadLimit, effViews, if (sendEmail) emails else emptyList())
                 } else {
                     // O estado do switch, e não "escreveu password": sem isto gravar
                     // outra opção numa partilha protegida tirava-lhe a proteção.
@@ -565,6 +623,9 @@ private fun LinkReadyView(
     share: ShareInfo,
     sendingEmail: Boolean,
     keyPending: Boolean,
+    isWorking: Boolean,
+    error: String?,
+    notice: String?,
     onCopy: () -> Unit,
     onShowEmailDialog: () -> Unit,
     onSettings: () -> Unit,
@@ -576,6 +637,9 @@ private fun LinkReadyView(
     var showQr by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
+    // Parar partilha pede um segundo toque (como na web): o link morre de vez.
+    var confirmRevoke by remember { mutableStateOf(false) }
+    LaunchedEffect(confirmRevoke) { if (confirmRevoke) { delay(4000); confirmRevoke = false } }
     val link = share.link.orEmpty()
     val canSend = !keyPending && link.isNotBlank()
 
@@ -662,7 +726,7 @@ private fun LinkReadyView(
                 }
                 runCatching { context.startActivity(sms) }
             }
-            ReadyTile(Icons.Outlined.MailOutline, "E-mail", enabled = canSend && !sendingEmail, modifier = Modifier.weight(1f)) {
+            ReadyTile(Icons.Outlined.MailOutline, if (sendingEmail) "A enviar email…".tr() else "E-mail", enabled = canSend && !sendingEmail, modifier = Modifier.weight(1f)) {
                 showQr = false
                 onShowEmailDialog()
             }
@@ -692,6 +756,9 @@ private fun LinkReadyView(
             }
         }
 
+        if (error != null) { Spacer(Modifier.height(10.dp)); ShareMessage(error, isError = true) }
+        else if (notice != null) { Spacer(Modifier.height(10.dp)); ShareMessage(notice, isError = false) }
+
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
@@ -704,15 +771,35 @@ private fun LinkReadyView(
                 Text("Definições do link".tr(), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
             }
             OutlinedButton(
-                onClick = onRevoke,
+                onClick = { if (confirmRevoke) { confirmRevoke = false; onRevoke() } else confirmRevoke = true },
+                enabled = !isWorking,
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(vertical = 14.dp),
-                border = BorderStroke(1.dp, danger.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, danger.copy(alpha = if (confirmRevoke) 1f else 0.35f)),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = if (confirmRevoke) danger.copy(alpha = 0.10f) else Color.Transparent),
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Parar partilha".tr(), fontWeight = FontWeight.SemiBold, color = danger, maxLines = 1)
+                Text((if (confirmRevoke) "Confirmar paragem" else "Parar partilha").tr(), fontWeight = FontWeight.SemiBold, color = danger, maxLines = 1)
             }
         }
+    }
+}
+
+// Erro (vermelho) ou confirmação (cor do tema) dentro da folha.
+@Composable
+private fun ShareMessage(text: String, isError: Boolean) {
+    val tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(tint.copy(alpha = 0.10f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Icon(if (isError) Icons.Filled.Warning else Icons.Outlined.CheckCircle, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = tint)
     }
 }
 
@@ -833,7 +920,9 @@ private fun EmailRecipientsDialog(
     onConfirm: (List<String>) -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
-    val emails = text.split(",", ";", "\n").map { it.trim() }.filter { it.isNotBlank() }
+    val emails = parseEmails(text)
+    // Um endereço mal escrito fazia o servidor recusar o envio inteiro (422).
+    val bad = emails.firstOrNull { !isEmail(it) }
     // O servidor aceita no máximo 10 destinatários por envio.
     val tooMany = emails.size > co.golink.tester.data.share.ShareRepository.MAX_EMAILS
     Dialog(
@@ -876,10 +965,14 @@ private fun EmailRecipientsDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    isError = tooMany,
-                    supportingText = if (emails.size > 1 || tooMany) { {
-                        Text("%d de %d no máximo".tr().format(emails.size, co.golink.tester.data.share.ShareRepository.MAX_EMAILS))
-                    } } else null,
+                    isError = tooMany || bad != null,
+                    supportingText = when {
+                        bad != null -> { { Text("Email inválido: %s".tr().format(bad)) } }
+                        emails.size > 1 || tooMany -> { {
+                            Text("%d de %d no máximo".tr().format(emails.size, co.golink.tester.data.share.ShareRepository.MAX_EMAILS))
+                        } }
+                        else -> null
+                    },
                 )
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -888,11 +981,8 @@ private fun EmailRecipientsDialog(
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        enabled = emails.isNotEmpty() && !tooMany,
-                        onClick = {
-                            onConfirm(emails)
-                            onDismiss()
-                        },
+                        enabled = emails.isNotEmpty() && !tooMany && bad == null,
+                        onClick = { onConfirm(emails) },
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),

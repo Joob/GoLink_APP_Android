@@ -147,6 +147,11 @@ data class ShareDialogUiState(
     // round-trip ao servidor). Enquanto true, a UI bloqueia copiar/QR/email para
     // não entregar um link SEM a chave.
     val keyPending: Boolean = false,
+    // Erro/confirmação mostrados DENTRO da folha (o snackbar ficava por trás dela).
+    val error: String? = null,
+    val notice: String? = null,
+    // Sobe a cada "Guardar alterações" com sucesso: a folha só então sai do formulário.
+    val savedTick: Int = 0,
 )
 
 /**
@@ -189,6 +194,7 @@ class BrowseViewModel @Inject constructor(
     private val repository: BrowseRepository,
     private val filesRepository: FilesRepository,
     private val shareRepository: ShareRepository,
+    private val shareController: ShareController,
     private val favouritesRepository: FavouritesRepository,
     private val trashRepository: TrashRepository,
     private val teamsRepository: TeamsRepository,
@@ -215,8 +221,16 @@ class BrowseViewModel @Inject constructor(
     val feed: StateFlow<ActivityFeedUiState> = _feed.asStateFlow()
     private var feedJob: Job? = null
 
-    private val _shareState = MutableStateFlow<ShareDialogUiState?>(null)
-    val shareState: StateFlow<ShareDialogUiState?> = _shareState.asStateFlow()
+    // Folha de partilha: fluxo comum (ShareController), a listagem recarrega ao mudar.
+    val shareState: StateFlow<ShareDialogUiState?> = shareController.state
+
+    init {
+        shareController.bind(
+            scope = viewModelScope,
+            onToast = { msg -> _state.update { it.copy(toast = msg) } },
+            onChanged = { _, _ -> loadCurrent() },
+        )
+    }
 
     val uploads: StateFlow<List<UploadTask>> = uploadManager.tasks
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -1175,71 +1189,7 @@ class BrowseViewModel @Inject constructor(
     fun overwriteConflict(taskId: String) = uploadManager.overwriteConflict(taskId)
     fun skipConflict(taskId: String) = uploadManager.skipConflict(taskId)
 
-    fun openShareDialog(item: BrowseItem) {
-        _shareState.value = ShareDialogUiState(item = item, share = item.share)
-        attachShareKeyFragment()
-    }
-
-    /**
-     * E2E: a chave tem de viajar no fragmento (#k=) do link de partilha —
-     * nunca chega ao servidor. Sem isto o destinatário recebia ciphertext que não
-     * conseguia abrir (igual ao CopyShareLink da Web). Ficheiro ou pasta: uma
-     * chave da partilha que abre as data keys registadas no token.
-     */
-    private fun attachShareKeyFragment() {
-        val st = _shareState.value ?: return
-        val share = st.share ?: return
-        val link = share.link ?: return
-        if (!e2eKeys.isUnlocked || link.contains("#k=")) return
-        when (val item = st.item) {
-            is BrowseItem.File -> {
-                if (!item.encrypted) return
-                _shareState.update { it?.copy(keyPending = true) }
-                viewModelScope.launch {
-                    try {
-                        runCatching {
-                            val wrapped = encryptionApi.fileKey(item.id).body()?.wrapped_data_key ?: return@runCatching
-                            // Regista também o nome cifrado com esta chave: sem isso
-                            // o visitante do link vê o placeholder ('•').
-                            val result = e2eShareService.buildFileShareFragment(
-                                item.id, share.token, wrapped, item.name,
-                            )
-                            if (result.keyLost) {
-                                _state.update { it.copy(toast = "A chave desta partilha só existe no dispositivo onde criaste o link. Abre a conta lá uma vez para a recuperar — senão, revoga e volta a partilhar (o link antigo deixa de funcionar).".tr()) }
-                            }
-                            val fragment = result.fragment ?: return@runCatching
-                            _shareState.update { cur ->
-                                cur?.copy(share = cur.share?.copy(link = cur.share.link + fragment))
-                            }
-                        }
-                    } finally {
-                        _shareState.update { it?.copy(keyPending = false) }
-                    }
-                }
-            }
-            is BrowseItem.Folder -> {
-                _shareState.update { it?.copy(keyPending = true) }
-                viewModelScope.launch {
-                    try {
-                        runCatching {
-                            val result = e2eShareService.buildFolderShareFragment(item.id, share.token)
-                            // Chave desta partilha irrecuperável e já há links lá fora:
-                            // cunhar uma nova matava-os — avisa-se em vez disso.
-                            if (result.keyLost) {
-                                _state.update { it.copy(toast = "A chave desta partilha só existe no dispositivo onde criaste o link. Abre a conta lá uma vez para a recuperar — senão, revoga e volta a partilhar (o link antigo deixa de funcionar).".tr()) }
-                            }
-                            val fragment = result.fragment ?: return@runCatching
-                            _shareState.update { cur ->
-                                cur?.copy(share = cur.share?.copy(link = cur.share.link + fragment))
-                            }
-                        }
-                    } finally {
-                        _shareState.update { it?.copy(keyPending = false) }
-                    }
-                }
-            }
-        }
-    }
+    fun openShareDialog(item: BrowseItem) = shareController.open(item)
 
     /** Texto de erro para toasts; 403 = sem permissão de edição (ex.: membro só de leitura). */
     private fun failText(t: Throwable): String {
@@ -1453,108 +1403,18 @@ class BrowseViewModel @Inject constructor(
     /** Para os Detalhes atualizarem visualizações/downloads com a folha aberta. */
     suspend fun fetchShare(token: String): Result<ShareInfo?> = shareRepository.get(token)
 
-    fun closeShareDialog() {
-        _shareState.value = null
-    }
+    fun closeShareDialog() = shareController.close()
 
-    fun createShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?) {
-        val current = _shareState.value ?: return
-        _shareState.value = current.copy(isWorking = true)
-        viewModelScope.launch {
-            shareRepository.create(current.item, password, permission, expirationMinutes, downloadLimit, viewLimit, null)
-                .onSuccess { info ->
-                    _shareState.update { it?.copy(share = info, isWorking = false) }
-                    attachShareKeyFragment()
-                    _state.update { it.copy(toast = "Partilha criada".tr()) }
-                    loadCurrent()
-                }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(isWorking = false) }
-                    _state.update { it.copy(toast = failText(t)) }
-                }
-        }
-    }
+    fun createShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, emails: List<String> = emptyList()) =
+        shareController.create(password, permission, expirationMinutes, downloadLimit, viewLimit, emails)
 
-    fun updateCurrentShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, protected: Boolean) {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        _shareState.value = current.copy(isWorking = true)
-        viewModelScope.launch {
-            shareRepository.update(
-                token = token,
-                protected = protected,
-                password = password?.takeIf { it.isNotBlank() },
-                permission = permission,
-                expirationMinutes = expirationMinutes,
-                downloadLimit = downloadLimit,
-                viewLimit = viewLimit,
-                passwordTipAllowed = current.share?.passwordTipAllowed ?: false,
-                passwordTip = current.share?.passwordTip,
-            )
-                .onSuccess { info ->
-                    _shareState.update { it?.copy(share = info, isWorking = false) }
-                    // O servidor devolve o link sem #k= (nunca conhece a chave): sem
-                    // re-anexar, o link mostrado/copiado depois de guardar não decifrava.
-                    // A chave é a MESMA de sempre (cofre do dono) — o link não muda.
-                    attachShareKeyFragment()
-                    _state.update { it.copy(toast = "Partilha actualizada".tr()) }
-                    loadCurrent()
-                }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(isWorking = false) }
-                    _state.update { it.copy(toast = failText(t)) }
-                }
-        }
-    }
+    fun updateCurrentShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, protected: Boolean) =
+        shareController.update(password, permission, expirationMinutes, downloadLimit, viewLimit, protected)
 
-    fun revokeCurrentShare() {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        _shareState.value = current.copy(isWorking = true)
-        viewModelScope.launch {
-            shareRepository.revoke(token)
-                .onSuccess {
-                    _shareState.value = null
-                    _state.update { it.copy(toast = "Partilha revogada".tr()) }
-                    loadCurrent()
-                }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(isWorking = false) }
-                    _state.update { it.copy(toast = failText(t)) }
-                }
-        }
-    }
-
-    fun fetchQrCode() {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        _shareState.value = current.copy(loadingQr = true)
-        viewModelScope.launch {
-            shareRepository.qrCode(token)
-                .onSuccess { svg -> _shareState.update { it?.copy(qrSvg = svg, loadingQr = false) } }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(loadingQr = false) }
-                    _state.update { it.copy(toast = "Falha QR: ${t.message}") }
-                }
-        }
-    }
-
-    fun setEmailDialogVisible(visible: Boolean) {
-        _shareState.update { it?.copy(emailDialogVisible = visible) }
-    }
-
-    fun sendShareEmail(emails: List<String>) {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        if (emails.isEmpty()) return
-        _shareState.value = current.copy(sendingEmail = true, emailDialogVisible = false)
-        viewModelScope.launch {
-            shareRepository.sendByEmail(token, emails)
-                .onSuccess { _state.update { it.copy(toast = "Email enviado".tr()) } }
-                .onFailure { t -> _state.update { it.copy(toast = failText(t)) } }
-            _shareState.update { it?.copy(sendingEmail = false) }
-        }
-    }
+    fun revokeCurrentShare() = shareController.revoke()
+    fun fetchQrCode() = shareController.fetchQrCode()
+    fun setEmailDialogVisible(visible: Boolean) = shareController.setEmailDialogVisible(visible)
+    fun sendShareEmail(emails: List<String>) = shareController.sendEmail(emails)
 
     /** Pasta de equipa: o dono dissolve (volta aos ficheiros), o membro sai. */
     /** Editar membros/convites da raiz da Team Folder (só o dono). onDone(erro): null = ok. */

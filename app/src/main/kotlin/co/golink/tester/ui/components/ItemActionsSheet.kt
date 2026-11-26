@@ -129,17 +129,16 @@ fun ItemActionsSheet(
                 // Lixo: restaurar, detalhes e eliminar de vez.
                 QuickTiles(
                     listOf(
-                        Tile(Icons.Outlined.RestoreFromTrash, "Restaurar".tr(), primary = true) { onRestore(); onDismiss() },
+                        Tile(Icons.Outlined.RestoreFromTrash, "Restaurar".tr()) { onRestore(); onDismiss() },
                         Tile(Icons.Outlined.Info, "Detalhes".tr()) { onDetails(); onDismiss() },
                     ),
                 )
                 DangerFooter(Icons.Outlined.DeleteOutline, "Eliminar para sempre".tr(), danger) { onPermanentDelete(); onDismiss() }
             } else {
-                // Ações rápidas em quadrados (Partilhar em destaque), como no mockup.
+                // Ações rápidas em quadrados (todos neutros).
                 val tiles = buildList {
-                    onShare?.let { share -> add(Tile(Icons.Outlined.Share, (if (isShared) "Partilha" else "Partilhar").tr(), primary = true) { share(); onDismiss() }) }
-                    // Sem partilhar (não é o dono): Transferir fica em destaque.
-                    add(Tile(Icons.Outlined.Download, "Transferir".tr(), primary = onShare == null) { onDownload(); onDismiss() })
+                    onShare?.let { share -> add(Tile(Icons.Outlined.Share, (if (isShared) "Partilha" else "Partilhar").tr()) { share(); onDismiss() }) }
+                    add(Tile(Icons.Outlined.Download, "Transferir".tr()) { onDownload(); onDismiss() })
                     copyLink?.let { copy -> add(Tile(Icons.Outlined.ContentCopy, "Copiar link".tr()) { copy(); onDismiss() }) }
                     add(Tile(Icons.Outlined.Info, "Detalhes".tr()) { onDetails(); onDismiss() })
                 }
@@ -182,11 +181,10 @@ fun ItemActionsSheet(
 private class Tile(
     val icon: ImageVector,
     val label: String,
-    val primary: Boolean = false,
     val onClick: () -> Unit,
 )
 
-// Quadrados de ação rápida (o primeiro em destaque na cor do tema).
+// Quadrados de ação rápida (todos com o mesmo fundo neutro).
 @Composable
 private fun QuickTiles(tiles: List<Tile>) {
     Row(
@@ -194,8 +192,8 @@ private fun QuickTiles(tiles: List<Tile>) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         tiles.forEach { tile ->
-            val bg = if (tile.primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            val fg = if (tile.primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+            val bg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            val fg = MaterialTheme.colorScheme.onSurface
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -251,22 +249,24 @@ private fun ActionRow(
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            // Todas as linhas com a mesma altura e o mesmo tamanho de título,
+            // com ou sem legenda (só a legenda é mais pequena).
+            .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (isDanger) tint.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
         ) {
-            Icon(icon, contentDescription = null, tint = if (isDanger) tint else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+            Icon(icon, contentDescription = null, tint = if (isDanger) tint else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (!isDanger) {
@@ -274,7 +274,7 @@ private fun ActionRow(
                 Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

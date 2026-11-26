@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 
 /**
  * Item do Pass decifrado. O payload fica em [JsonObject] tal como veio da web, para
@@ -48,6 +49,9 @@ data class PassItem(
             val o = e as? JsonObject ?: return@mapNotNull null
             PassOldPassword(o.str("password").orEmpty(), o.str("until").orEmpty())
         }
+    /** Imagens anexas (a ordem da lista é a de apresentação); os bytes vivem à parte, cifrados. */
+    val attachments: List<PassAttachment>
+        get() = (payload["attachments"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(PassAttachment::from) }
     val isTrashed: Boolean get() = deletedAt != null
     val totp: TotpConfig? get() = Totp.parse(login?.totp)
 }
@@ -75,6 +79,23 @@ data class PassCard(val holder: String, val number: String, val expiry: String, 
 
     companion object {
         fun from(o: JsonObject) = PassCard(o.str("holder").orEmpty(), o.str("number").orEmpty(), o.str("expiry").orEmpty(), o.str("cvv").orEmpty(), o.str("pin").orEmpty())
+    }
+}
+
+/** Entrada de `attachments` no payload: { id (uuid v4), name, mime, size (bytes em claro) }. */
+data class PassAttachment(val id: String, val name: String, val mime: String, val size: Long) {
+    fun toJson(): JsonObject = JsonObject(
+        mapOf("id" to JsonPrimitive(id), "name" to JsonPrimitive(name), "mime" to JsonPrimitive(mime), "size" to JsonPrimitive(size)),
+    )
+
+    companion object {
+        // O id vai para o caminho do pedido: só uuids.
+        private val UUID_RE = Regex("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+
+        fun from(o: JsonObject): PassAttachment? {
+            val id = o.str("id")?.takeIf(UUID_RE::matches) ?: return null
+            return PassAttachment(id, o.str("name").orEmpty().take(120), o.str("mime").orEmpty(), (o["size"] as? JsonPrimitive)?.longOrNull ?: 0L)
+        }
     }
 }
 

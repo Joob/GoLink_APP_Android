@@ -529,7 +529,7 @@ class FileDownloader @Inject constructor(
     }
 
     private fun mimeTypeFor(name: String): String {
-        val ext = name.substringAfterLast('.', "").lowercase().ifBlank { return "application/octet-stream" }
+        val ext = co.golink.tester.domain.files.extOf(name).lowercase().ifBlank { return "application/octet-stream" }
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 }

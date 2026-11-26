@@ -1172,6 +1172,7 @@ fun BrowseScreen(
                                                 selectionMode = state.selectMode,
                                                 onClick = onItemClick,
                                                 onLongClick = onItemLongClick,
+                                                onMoreClick = { sheetItem = it },
                                             )
                                         }
                                     } else if (!isCollapsed) items(section.items, key = { it.id }, contentType = { if (section.folders) "folder" else "file" }) { item ->
@@ -1752,13 +1753,16 @@ fun BrowseScreen(
                         isWorking = ss.isWorking,
                         emailDialogVisible = ss.emailDialogVisible,
                         keyPending = ss.keyPending,
+                        error = ss.error,
+                        notice = ss.notice,
+                        savedTick = ss.savedTick,
                     ),
                     onDismiss = {
                         activeDialog = ActionDialog.None
                         actionTarget = null
                         viewModel.closeShareDialog()
                     },
-                    onCreate = { pwd, perm, minutes, limit, views -> viewModel.createShare(pwd, perm, minutes, limit, views) },
+                    onCreate = { pwd, perm, minutes, limit, views, emails -> viewModel.createShare(pwd, perm, minutes, limit, views, emails) },
                     onUpdate = { pwd, perm, minutes, limit, views, prot -> viewModel.updateCurrentShare(pwd, perm, minutes, limit, views, prot) },
                     onCopy = { /* clipboard handled inside dialog */ },
                     onShowQr = viewModel::fetchQrCode,

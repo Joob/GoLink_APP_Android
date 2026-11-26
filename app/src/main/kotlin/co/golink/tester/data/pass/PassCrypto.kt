@@ -2,6 +2,7 @@ package co.golink.tester.data.pass
 
 import co.golink.tester.data.encryption.CalendarCrypto
 import co.golink.tester.data.encryption.Envelope
+import com.goterl.lazysodium.interfaces.SecretBox
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.serialization.json.Json
@@ -22,6 +23,18 @@ object PassCrypto {
     fun encryptJson(obj: JsonElement, key: ByteArray): String = CalendarCrypto.encryptString(obj.toString(), key)
 
     fun decryptJson(b64: String, key: ByteArray): JsonElement = json.parseToJsonElement(CalendarCrypto.decryptString(b64, key))
+
+    /** Anexos (imagens): mesmos K e esquema dos itens, mas em binário cru: nonce24 ‖ secretbox(bytes, K). */
+    fun sealRaw(bytes: ByteArray, key: ByteArray): ByteArray {
+        val w = Envelope.wrapSecretKey(bytes, key)
+        return w.nonce + w.ciphertext
+    }
+
+    fun openRaw(raw: ByteArray, key: ByteArray): ByteArray {
+        val n = SecretBox.NONCEBYTES
+        require(raw.size > n + SecretBox.MACBYTES) { "anexo do Pass curto" }
+        return Envelope.unwrapSecretKey(raw.copyOfRange(n, raw.size), raw.copyOfRange(0, n), key)
+    }
 
     fun sha256Hex(text: String?): String =
         MessageDigest.getInstance("SHA-256").digest((text ?: "").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

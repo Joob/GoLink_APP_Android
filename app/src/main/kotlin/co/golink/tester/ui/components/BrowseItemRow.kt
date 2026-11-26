@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -282,7 +283,7 @@ private fun SelectCircle(checked: Boolean) {
 private fun cardDetail(item: BrowseItem): String = when (item) {
     is BrowseItem.Folder -> item.devicePath ?: item.itemCount?.let { if (it == 1) "1 item".tr() else "%d itens".tr().format(it) }.orEmpty()
     is BrowseItem.File -> scanLabel(item)
-        ?: item.name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 5 }?.uppercase()
+        ?: co.golink.tester.domain.files.extOf(item.name).takeIf { it.isNotEmpty() && it.length <= 5 }?.uppercase()
         ?: ""
 }
 
@@ -305,11 +306,11 @@ fun BrowseItemGridCard(
 ) {
     if (compactFolder && item is BrowseItem.Folder) {
         if (density == CardDensity.NORMAL) CompactFolderCard(item, onClick, onLongClick, onMoreClick, selected, selectionMode, clicks)
-        else FolderTile(item, onClick, onLongClick, selected, selectionMode, clicks)
+        else FolderTile(item, onClick, onLongClick, onMoreClick, selected, selectionMode, clicks)
         return
     }
     if (density == CardDensity.TINY) {
-        TinyTile(item, onClick, onLongClick, selected, selectionMode, clicks)
+        TinyTile(item, onClick, onLongClick, onMoreClick, selected, selectionMode, clicks)
         return
     }
     val small = density == CardDensity.SMALL
@@ -341,13 +342,14 @@ fun BrowseItemGridCard(
                 IconButton(
                     onClick = onMoreClick,
                     enabled = !selectionMode,
-                    modifier = Modifier.align(Alignment.TopEnd).size(if (small) 22.dp else 28.dp),
+                    // 3 colunas: o ⋮ era minúsculo (22/15 dp) e passava despercebido.
+                    modifier = Modifier.align(Alignment.TopEnd).size(28.dp),
                 ) {
                     Icon(
                         Icons.Filled.MoreVert,
                         contentDescription = "Mais opções".tr(),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(if (small) 15.dp else 18.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -519,6 +521,7 @@ private fun FolderTile(
     item: BrowseItem.Folder,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onMoreClick: () -> Unit,
     selected: Boolean,
     selectionMode: Boolean,
     clicks: Modifier?,
@@ -554,18 +557,52 @@ private fun FolderTile(
                     onCheckedChange = { onClick() },
                     modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(20.dp),
                 )
+            } else {
+                TileMoreButton(onMoreClick, Modifier.align(Alignment.TopEnd), scrim = false)
             }
         }
     }
 }
 
-// Grelha de 5: só a miniatura (ícone da extensão nos documentos), sem texto nem ⋮.
+/**
+ * ⋮ das grelhas densas (3 colunas e compacta), no canto do mosaico. Alvo de
+ * toque de 30 dp; com [scrim] leva um disco escuro para se ler por cima das
+ * miniaturas de fotos e vídeos.
+ */
+@Composable
+private fun TileMoreButton(onClick: () -> Unit, modifier: Modifier = Modifier, scrim: Boolean = true) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (scrim) Color.Black.copy(alpha = 0.42f) else Color.Transparent),
+        ) {
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = "Mais opções".tr(),
+                tint = if (scrim) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(if (scrim) 15.dp else 18.dp),
+            )
+        }
+    }
+}
+
+// Grelha de 5: só a miniatura (ícone da extensão nos documentos), sem texto; ⋮ no canto.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TinyTile(
     item: BrowseItem,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onMoreClick: () -> Unit,
     selected: Boolean,
     selectionMode: Boolean,
     clicks: Modifier?,
@@ -593,6 +630,8 @@ private fun TinyTile(
         }
         if (selectionMode) {
             Checkbox(checked = selected, onCheckedChange = { onClick() }, modifier = Modifier.align(Alignment.TopStart).size(20.dp))
+        } else {
+            TileMoreButton(onMoreClick, Modifier.align(Alignment.TopEnd))
         }
     }
 }
@@ -606,6 +645,7 @@ fun FolderChipsRow(
     selectionMode: Boolean,
     onClick: (BrowseItem) -> Unit,
     onLongClick: (BrowseItem) -> Unit,
+    onMoreClick: ((BrowseItem) -> Unit)? = null,
 ) {
     androidx.compose.foundation.lazy.LazyRow(
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
@@ -622,7 +662,8 @@ fun FolderChipsRow(
                     .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                     .border(1.dp, if (active) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))
                     .combinedClickable(onClick = { onClick(f) }, onLongClick = { onLongClick(f) })
-                    .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 10.dp, end = if (onMoreClick != null && !selectionMode) 2.dp else 12.dp, top = 3.dp, bottom = 3.dp)
+                    .heightIn(min = 30.dp),
             ) {
                 if (!f.emoji.isNullOrBlank()) Text(f.emoji, fontSize = 14.sp)
                 else Icon(Icons.Filled.Folder, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
@@ -635,6 +676,9 @@ fun FolderChipsRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 140.dp),
                 )
+                if (onMoreClick != null && !selectionMode) {
+                    TileMoreButton({ onMoreClick(f) }, scrim = false)
+                }
             }
         }
     }
@@ -910,7 +954,7 @@ internal fun fileTypeLabel(item: BrowseItem.File): String = when (item.type) {
     "image" -> "Imagem".tr()
     "video" -> "Vídeo".tr()
     "audio" -> "Áudio".tr()
-    else -> item.name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 5 }?.uppercase() ?: "Ficheiro".tr()
+    else -> co.golink.tester.domain.files.extOf(item.name).takeIf { it.isNotEmpty() && it.length <= 5 }?.uppercase() ?: "Ficheiro".tr()
 }
 
 // Data da linha: no lixo = quando foi para o lixo; ficheiros = EXIF ("Gravado") → upload; pastas = última alteração.
@@ -928,7 +972,7 @@ private fun rowDetail(item: BrowseItem): String = when (item) {
     ).joinToString(" · ")
     is BrowseItem.File -> listOfNotNull(
         scanLabel(item),
-        item.name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 5 && item.type in setOf("image", "video", "audio") }?.uppercase(),
+        co.golink.tester.domain.files.extOf(item.name).takeIf { it.isNotEmpty() && it.length <= 5 && item.type in setOf("image", "video", "audio") }?.uppercase(),
     ).joinToString(" · ")
 }
 

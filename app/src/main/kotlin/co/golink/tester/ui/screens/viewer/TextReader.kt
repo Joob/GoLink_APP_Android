@@ -129,7 +129,7 @@ internal fun TextReader(
     onDraftChange: (String) -> Unit,
     truncated: Boolean = false,
 ) {
-    val ext = name.substringAfterLast('.', "").lowercase()
+    val ext = co.golink.tester.domain.files.extOf(name).lowercase()
     val isJson = ext == "json"
     val colors = codeColors()
     var wrap by rememberSaveable { mutableStateOf(false) }

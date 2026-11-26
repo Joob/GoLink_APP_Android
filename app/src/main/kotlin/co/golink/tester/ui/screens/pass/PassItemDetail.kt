@@ -87,6 +87,7 @@ fun PassItemDetail(vm: PassViewModel, state: PassState, id: String, onBack: () -
     var shown by remember(id) { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var showOld by remember { mutableStateOf(false) }
+    var viewer by remember(id) { mutableStateOf<Int?>(null) }
     val reveal: (String) -> Unit = { key -> if (key in shown) shown = shown - key else guard { shown = shown + key } }
 
     Column(Modifier.fillMaxSize()) {
@@ -163,6 +164,15 @@ fun PassItemDetail(vm: PassViewModel, state: PassState, id: String, onBack: () -
                 }
             }
 
+            // Imagens (decifradas só em memória; tocar abre o visualizador).
+            val attachments = item.attachments
+            if (attachments.isNotEmpty()) {
+                PassSectionLabel(pt("img.title"))
+                PassCard(padding = 12.dp) {
+                    PassImageGrid(vm = vm, itemId = item.id, images = attachments, onOpen = { viewer = it })
+                }
+            }
+
             // Histórico
             val events = item.events
             val old = item.passwordHistory
@@ -199,6 +209,10 @@ fun PassItemDetail(vm: PassViewModel, state: PassState, id: String, onBack: () -
                 }
             }
         }
+    }
+
+    viewer?.let { start ->
+        if (!item.locked) PassImageViewer(vm = vm, itemId = item.id, images = item.attachments, start = start, onClose = { viewer = null })
     }
 
     // Pede password ou passkey; só sai do item depois de o servidor aceitar.

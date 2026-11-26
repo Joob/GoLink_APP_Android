@@ -45,7 +45,7 @@ fun officeFormat(extension: String?): OfficeFormat? =
 fun createFormats(kind: OfficeKind): List<OfficeFormat> = OFFICE_FORMATS.filter { it.kind == kind && it.asset != null }
 
 /** Tipo MIME pela extensão do nome (cópias, transferências). */
-fun officeMimeFor(name: String): String = when (val ext = name.substringAfterLast('.', "").lowercase()) {
+fun officeMimeFor(name: String): String = when (val ext = co.golink.tester.domain.files.extOf(name).lowercase()) {
     "pdf" -> "application/pdf"
     else -> officeFormat(ext)?.mimeType ?: "application/octet-stream"
 }

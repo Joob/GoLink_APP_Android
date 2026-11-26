@@ -227,7 +227,7 @@ fun FileViewerScreen(
                 },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val ext = current.name.substringAfterLast('.', "").take(4).uppercase()
+                        val ext = co.golink.tester.domain.files.extOf(current.name).take(4).uppercase()
                         if (ext.isNotEmpty()) {
                             Text(
                                 ext,
@@ -1929,9 +1929,13 @@ private fun ViewerShareDialog(viewModel: FileViewerViewModel) {
                 loadingQr = ss.loadingQr,
                 isWorking = ss.isWorking,
                 emailDialogVisible = ss.emailDialogVisible,
+                keyPending = ss.keyPending,
+                error = ss.error,
+                notice = ss.notice,
+                savedTick = ss.savedTick,
             ),
             onDismiss = { viewModel.closeShareDialog() },
-            onCreate = { pwd, perm, minutes, limit, views -> viewModel.createShare(pwd, perm, minutes, limit, views) },
+            onCreate = { pwd, perm, minutes, limit, views, emails -> viewModel.createShare(pwd, perm, minutes, limit, views, emails) },
             onUpdate = { pwd, perm, minutes, limit, views, prot -> viewModel.updateCurrentShare(pwd, perm, minutes, limit, views, prot) },
             onCopy = { /* clipboard handled inside dialog */ },
             onShowQr = viewModel::fetchQrCode,

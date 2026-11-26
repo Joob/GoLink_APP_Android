@@ -436,7 +436,7 @@ class E2EKeyManager @Inject constructor(
     // ---- Manter desbloqueado neste dispositivo (como na web) -----------------
     //
     // A privada fica cifrada (AES-GCM) com uma chave do Android Keystore que
-    // nunca sai do hardware; dura 7 dias (depois volta a pedir a passphrase, para não ser esquecida) e é apagada no lock/logout. Ao abrir
+    // nunca sai do hardware; dura 24 h, como na web (depois volta a pedir a passphrase, para não ser esquecida) e é apagada no lock/logout. Ao abrir
     // a app, [restoreFromDevice] repõe-na sem pedir a passphrase.
 
     private val devicePrefs = context.getSharedPreferences("e2e_device_key", android.content.Context.MODE_PRIVATE)
@@ -449,7 +449,7 @@ class E2EKeyManager @Inject constructor(
             return expires > now && expires - now <= DEVICE_TTL_MS && devicePrefs.contains(DEVICE_CIPHER)
         }
 
-    /** Guarda a privada atual cifrada no dispositivo (7 dias). */
+    /** Guarda a privada atual cifrada no dispositivo (24 h). */
     fun rememberOnDevice() {
         val sk = secretKey ?: return
         val pub = publicKeyB64 ?: return
@@ -580,7 +580,7 @@ class E2EKeyManager @Inject constructor(
         const val DEVICE_PUB = "public_key"
         const val DEVICE_BACKEND = "backend"
         const val DEVICE_EXPIRES = "expires_at"
-        const val DEVICE_TTL_MS = 7L * 24 * 60 * 60 * 1000
+        const val DEVICE_TTL_MS = 24L * 60 * 60 * 1000
     }
 }
 

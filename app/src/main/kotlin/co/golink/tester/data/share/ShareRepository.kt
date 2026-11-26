@@ -92,9 +92,9 @@ class ShareRepository @Inject constructor(
         check(response.isSuccessful) { "HTTP ${response.code()}" }
     }
 
-    suspend fun sendByEmail(token: String, emails: List<String>): Result<Unit> = runCatching {
+    suspend fun sendByEmail(token: String, emails: List<String>, link: String? = null): Result<Unit> = runCatching {
         require(emails.size <= MAX_EMAILS) { "No máximo %d destinatários por envio".tr().format(MAX_EMAILS) }
-        val response = api.sendByEmail(token, ShareByEmailRequest(emails = emails))
+        val response = api.sendByEmail(token, ShareByEmailRequest(emails = emails, link = link))
         checkShareResponse(response)
     }
 

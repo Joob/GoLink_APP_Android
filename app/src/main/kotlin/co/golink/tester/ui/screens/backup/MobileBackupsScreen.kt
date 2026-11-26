@@ -455,6 +455,7 @@ fun MobileBackupsScreen(
                                             selectionMode = state.selectMode,
                                             onClick = onItemClick,
                                             onLongClick = onItemLongClick,
+                                            onMoreClick = { sheetItem = it },
                                         )
                                     }
                                 } else if (!isCollapsed) {
@@ -567,6 +568,8 @@ fun MobileBackupsScreen(
             onDownload = { viewModel.downloadItem(target) },
             onShare = { viewModel.openShareDialog(target) },
             onToggleFavourite = { /* file favourites not supported */ },
+            // Sem favoritos nos backups: a estrela aparecia nas pastas e não fazia nada.
+            canFavourite = false,
             onRename = { dialogTarget = target; activeDialog = BackupItemDialog.Rename },
             onMove = {
                 dialogTarget = target
@@ -591,9 +594,13 @@ fun MobileBackupsScreen(
                 loadingQr = ss.loadingQr,
                 isWorking = ss.isWorking,
                 emailDialogVisible = ss.emailDialogVisible,
+                keyPending = ss.keyPending,
+                error = ss.error,
+                notice = ss.notice,
+                savedTick = ss.savedTick,
             ),
             onDismiss = { viewModel.closeShareDialog() },
-            onCreate = { pwd, perm, minutes, limit, views -> viewModel.createShare(pwd, perm, minutes, limit, views) },
+            onCreate = { pwd, perm, minutes, limit, views, emails -> viewModel.createShare(pwd, perm, minutes, limit, views, emails) },
             onUpdate = { pwd, perm, minutes, limit, views, prot -> viewModel.updateCurrentShare(pwd, perm, minutes, limit, views, prot) },
             onCopy = { /* clipboard handled inside dialog */ },
             onShowQr = viewModel::fetchQrCode,

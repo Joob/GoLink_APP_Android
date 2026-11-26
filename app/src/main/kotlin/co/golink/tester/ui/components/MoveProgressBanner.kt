@@ -163,7 +163,7 @@ private fun MoveJobBlock(
                             modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                         ) {
                             Text(
-                                item.name.substringAfterLast('.', "").take(3).uppercase(),
+                                co.golink.tester.domain.files.extOf(item.name).take(3).uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(7f, androidx.compose.ui.unit.TextUnitType.Sp)),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,

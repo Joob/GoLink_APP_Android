@@ -3,6 +3,7 @@ package co.golink.tester.ui.components
 import androidx.compose.runtime.key
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -475,6 +476,17 @@ private fun FeedRow(
                     }
                 }
             }
+            // ⋮: o menu do item só abria com toque longo (ninguém o descobria).
+            if (!isBatch && e.item != null) {
+                androidx.compose.material3.IconButton(onClick = { onMore(e) }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.MoreVert,
+                        contentDescription = "Mais opções".tr(),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
         // Ações (por baixo do texto, alinhadas com ele).
         val item = e.item
@@ -645,7 +657,7 @@ private fun meta(entry: FeedEntry): String {
         }.joinToString(" · ")
         entry.kind == "batch" -> formatBytes(entry.totalBytes)
         else -> buildList {
-            (e.item as? BrowseItem.File)?.name?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() && it.length <= 5 }?.let { add(it.uppercase()) }
+            co.golink.tester.domain.files.extOf((e.item as? BrowseItem.File)?.name).takeIf { it.isNotBlank() && it.length <= 5 }?.let { add(it.uppercase()) }
             e.parentName?.let { add("em".tr() + " " + it) }
             if (e.itemTrashed) add("No lixo".tr())
         }.joinToString(" · ")
@@ -943,6 +955,6 @@ private fun typeLabel(g: DuplicateGroup): String {
         "audio" -> "Áudio"
         else -> "Ficheiro"
     }.tr()
-    val ext = g.name.substringAfterLast('.', "").uppercase()
+    val ext = co.golink.tester.domain.files.extOf(g.name).uppercase()
     return if (ext.isNotEmpty()) "$kind $ext" else kind
 }

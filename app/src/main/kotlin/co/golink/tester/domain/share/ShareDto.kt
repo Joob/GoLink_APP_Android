@@ -41,6 +41,8 @@ data class RevokeSharesRequest(
 @Serializable
 data class ShareByEmailRequest(
     val emails: List<String>,
+    // Link completo (com #k=) para o email levar a chave; o servidor só o aceita se for desta partilha.
+    val link: String? = null,
 )
 
 @Serializable

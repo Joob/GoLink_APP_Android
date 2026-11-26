@@ -140,7 +140,7 @@ internal fun itemDetail(item: LegacyItem): String = when {
     item.dto.type == "folder" -> "${lt("type_folder")} · ${lt("files_count", "count" to item.dto.file_count)} · ${formatSize(item.dto.bytes)}"
     item.dto.file_count == 0 -> lt("file_gone")
     else -> listOfNotNull(
-        itemName(item).substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 5 }?.uppercase(),
+        co.golink.tester.domain.files.extOf(itemName(item)).takeIf { it.isNotEmpty() && it.length <= 5 }?.uppercase(),
         formatSize(item.dto.bytes),
     ).joinToString(" · ")
 }

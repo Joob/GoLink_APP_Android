@@ -1,5 +1,6 @@
 package co.golink.tester.data.pass
 
+import android.graphics.Bitmap
 import co.golink.tester.data.encryption.E2EKeyManager
 import java.time.Instant
 import javax.inject.Inject
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -94,6 +97,9 @@ class PassRepository @Inject constructor(
     @Volatile private var lastActivity = System.currentTimeMillis()
     @Volatile private var repromptAt = 0L
     private var twofa: Set<String>? = null
+    private val imageCache = PassImageCache()
+    /** No máximo 2 imagens a descarregar/decifrar ao mesmo tempo (cada uma fica 2–3× em memória). */
+    private val imageGate = Semaphore(2)
 
     private val health = PassHealth(
         fetchRange = { prefix -> http.getText("/breach/$prefix") },
@@ -139,6 +145,7 @@ class PassRepository @Inject constructor(
         repromptAt = 0
         Totp.clearCache()
         health.clear()
+        imageCache.clear()
     }
 
     // ---- Abrir / trancar -----------------------------------------------------
@@ -564,6 +571,152 @@ class PassRepository @Inject constructor(
         val ids = _state.value.trash.map { it.id }
         markLocal(*ids.toTypedArray())
         _state.update { s -> s.copy(items = s.active) }
+    }
+
+    // ---- Imagens anexas -------------------------------------------------------
+
+    private fun attachmentPath(itemId: String, id: String) = "/items/$itemId/attachments/$id"
+
+    /**
+     * Cópia da K para trabalho demorado fora do fio principal: o lock zera a original
+     * a qualquer momento. Quem a usa confirma o `gen` no fim e apaga a cópia.
+     */
+    private fun keyCopy(): ByteArray = k?.copyOf() ?: throw IllegalStateException("locked")
+
+    /** Cifra com a K_pass e envia (PUT idempotente; o id é gerado no aparelho). */
+    private suspend fun uploadAttachment(itemId: String, att: PassAttachment, bytes: ByteArray) {
+        val g = gen
+        val key = keyCopy()
+        val sealed = try {
+            withContext(Dispatchers.Default) { PassCrypto.sealRaw(bytes, key) }
+        } finally {
+            key.fill(0)
+        }
+        if (g != gen) throw IllegalStateException("locked")
+        http.putBytes(attachmentPath(itemId, att.id), sealed)
+        // Já fica em cache: o detalhe não volta a descarregar o que acabou de subir.
+        if (g == gen) runCatching { withContext(Dispatchers.Default) { PassImages.decode(bytes, att.mime, PassImages.THUMB_SIDE) } }.getOrNull()?.let {
+            if (g == gen) imageCache.put(att.id, false, it)
+        }
+    }
+
+    private suspend fun deleteAttachment(itemId: String, id: String) {
+        imageCache.remove(id)
+        http.delete(attachmentPath(itemId, id))
+    }
+
+    /** Apagar sem esperar nem falhar (removidas ao gravar, órfãs de um formulário fechado). */
+    private fun discardAttachments(itemId: String, ids: Collection<String>) {
+        ids.forEach { id -> scope.launch { runCatching { deleteAttachment(itemId, id) } } }
+    }
+
+    /** Bytes em claro de um anexo (só em memória; quem chama apaga-os no fim). */
+    suspend fun attachmentBytes(itemId: String, att: PassAttachment): ByteArray {
+        val g = gen
+        val sealed = http.getBytes(attachmentPath(itemId, att.id), PassImages.MAX_SEALED_BYTES)
+        val key = keyCopy()
+        val plain = try {
+            withContext(Dispatchers.Default) { PassCrypto.openRaw(sealed, key) }
+        } finally {
+            key.fill(0)
+        }
+        if (g != gen) { plain.fill(0); throw IllegalStateException("locked") }
+        return plain
+    }
+
+    /** Imagem decifrada para o ecrã (miniatura ou, com [full], a do visualizador); null se não der. */
+    suspend fun image(itemId: String, att: PassAttachment, full: Boolean, maxSide: Int): Bitmap? {
+        if (PassImages.safeMime(att.mime) == null || k == null) return null
+        imageCache.get(att.id, full)?.let { return it }
+        val g = gen
+        return try {
+            imageGate.withPermit {
+                imageCache.get(att.id, full)?.let { return@withPermit it }
+                val bytes = attachmentBytes(itemId, att)
+                val bmp = try {
+                    withContext(Dispatchers.Default) { PassImages.decode(bytes, att.mime, maxSide) }
+                } finally {
+                    bytes.fill(0)
+                }
+                // Trancado entretanto: nada decifrado sobrevive ao lock.
+                if (g != gen) return@withPermit null
+                bmp?.also { imageCache.put(att.id, full, it) }
+            }
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null // rede, anexo em falta, decifra falhada ou sem memória: "indisponível"
+        }
+    }
+
+    /**
+     * Grava o item com as imagens (save() do PassItemForm.vue). [images] = lista final, na
+     * ordem de apresentação; [pending] = bytes em claro das novas; [removed] = ids tirados.
+     * A editar: sobem primeiro as novas, depois o item que as refere, e só então se apagam
+     * as removidas. Item novo: cria-se sem imagens, sobem para o id novo e o payload leva
+     * um patch. Falha no envio → [PassImageUploadException].
+     */
+    suspend fun saveWithImages(
+        id: String?,
+        payload: JsonObject,
+        baseRevision: Int?,
+        images: List<PassAttachment>,
+        pending: Map<String, ByteArray>,
+        removed: List<String>,
+        session: PassImageSession,
+    ): PassItem {
+        val list = if (images.isEmpty()) null else JsonArray(images.map { it.toJson() })
+        if (id != null) {
+            for (att in images) {
+                val bytes = pending[att.id] ?: continue
+                if (att.id in session.uploaded) continue // já subiu numa tentativa anterior
+                try {
+                    uploadAttachment(id, att, bytes)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    throw PassImageUploadException(null, e)
+                }
+                session.uploaded += att.id
+            }
+            val saved = save(id, payload.with("attachments" to list), baseRevision)
+            // O item já as refere: deixam de ser "desta sessão". Sobram as enviadas e depois tiradas.
+            val kept = images.map { it.id }.toSet()
+            val orphans = session.uploaded.filter { it !in kept }
+            session.uploaded.clear()
+            discardAttachments(id, removed + orphans)
+            return saved
+        }
+
+        val saved = save(null, payload.with("attachments" to null), null)
+        if (list == null) return saved
+        val sent = mutableListOf<String>()
+        try {
+            for (att in images) {
+                uploadAttachment(saved.id, att, pending[att.id] ?: continue)
+                sent += att.id
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            // O item ficou gravado sem imagens (dá para tentar ao editar); as que subiram saem.
+            discardAttachments(saved.id, sent)
+            throw PassImageUploadException(saved, e)
+        }
+        try {
+            patch(saved.id, "attachments" to list)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw PassImageUploadException(saved, e)
+        }
+        return _state.value.item(saved.id) ?: saved
+    }
+
+    /** Formulário fechado: o que subiu e não chegou a ser gravado no item é apagado. */
+    fun endImageSession(itemId: String, session: PassImageSession) {
+        scope.launch {
+            session.job?.join()
+            val ids = session.uploaded.toList()
+            session.uploaded.clear()
+            discardAttachments(itemId, ids)
+        }
     }
 
     // ---- Pastas / preferências ----------------------------------------------

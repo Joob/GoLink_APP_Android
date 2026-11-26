@@ -1,15 +1,24 @@
 package co.golink.tester.ui.screens.pass
 
+import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import co.golink.tester.data.pass.PassAttachment
 import co.golink.tester.data.pass.PassBiometricStore
 import co.golink.tester.data.pass.PassClipboard
 import co.golink.tester.data.pass.PassConflictException
 import co.golink.tester.data.pass.PassCrypto
 import co.golink.tester.data.pass.PassDraft
 import co.golink.tester.data.pass.PassHttpException
+import co.golink.tester.data.pass.PassImageSession
+import co.golink.tester.data.pass.PassImageUploadException
+import co.golink.tester.data.pass.PassImages
 import co.golink.tester.data.pass.PassImportException
 import co.golink.tester.data.pass.PassImporters
 import co.golink.tester.data.pass.PassItem
@@ -24,6 +33,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.crypto.Cipher
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -157,6 +167,100 @@ class PassViewModel @Inject constructor(
         fail(e); null
     } finally {
         _busy.value = false
+    }
+
+    /**
+     * Gravar com imagens. Corre no viewModelScope: se o formulário fechar a meio, a gravação
+     * acaba na mesma (e a limpeza das imagens enviadas espera por ela). Falha no envio de um
+     * item novo devolve o item gravado sem imagens (como a web).
+     */
+    suspend fun saveWithImages(
+        id: String?,
+        payload: JsonObject,
+        baseRevision: Int?,
+        images: List<PassAttachment>,
+        pending: Map<String, ByteArray>,
+        removed: List<String>,
+        session: PassImageSession,
+    ): PassItem? {
+        val job = viewModelScope.async {
+            _busy.value = true
+            try {
+                repo.saveWithImages(id, payload, baseRevision, images, pending, removed, session).also { toast(pt("saved")) }
+            } catch (e: PassImageUploadException) {
+                toast(imageErrorMessage(e.cause))
+                e.saved
+            } catch (e: Exception) {
+                fail(e); null
+            } finally {
+                _busy.value = false
+            }
+        }
+        session.job = job
+        return job.await()
+    }
+
+    private fun imageErrorMessage(e: Throwable?): String {
+        val http = e as? PassHttpException
+        return when {
+            http?.status == 507 -> pt("img.storage_full")
+            http?.code == "pass_image_limit" -> pt("img.limit", "n" to PassImages.MAX_IMAGES)
+            http?.code == "pass_image_too_large" -> pt("img.too_large")
+            else -> pt("img.upload_failed")
+        }
+    }
+
+    fun endImageSession(itemId: String, session: PassImageSession) = repo.endImageSession(itemId, session)
+
+    /** Imagem escolhida → pronta a anexar (lança as exceções do [PassImages.prepare]). */
+    suspend fun prepareImage(uri: Uri): PassImages.Prepared = withContext(Dispatchers.IO) { PassImages.prepare(context, uri) }
+
+    suspend fun image(itemId: String, att: PassAttachment, full: Boolean = false, maxSide: Int = PassImages.THUMB_SIDE): Bitmap? =
+        repo.image(itemId, att, full, maxSide)
+
+    /**
+     * «Transferir» do visualizador: a imagem decifrada vai para Imagens/GoLink pelo MediaStore.
+     * Só a pedido do utilizador; é a única altura em que uma imagem do Pass sai em claro.
+     */
+    suspend fun saveImageToDevice(itemId: String, att: PassAttachment): Boolean {
+        val mime = PassImages.safeMime(att.mime) ?: return false
+        val bytes = try {
+            repo.attachmentBytes(itemId, att)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return false
+        }
+        return try {
+            withContext(Dispatchers.IO) { writeToPictures(att.name, mime, bytes) }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun writeToPictures(rawName: String, mime: String, bytes: ByteArray): Boolean {
+        val ext = when (mime) { "image/png" -> "png"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "jpg" }
+        val base = rawName.substringAfterLast('/').substringAfterLast('\\').replace(Regex("\\.[^.]*$"), "").replace(Regex("[\\x00-\\x1f:*?\"<>|]"), "_").trim().ifEmpty { "image" }.take(80)
+        val resolver = context.contentResolver
+        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$base.$ext")
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            if (modern) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GoLink")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val collection = if (modern) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        // Android 9 e anteriores: sem a permissão de armazenamento o insert falha (fica o erro).
+        val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return false
+        return try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("stream")
+            if (modern) resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            false
+        }
     }
 
     fun toggleFavourite(id: String) = run { repo.toggleFavourite(id) }

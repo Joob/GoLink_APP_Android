@@ -91,6 +91,7 @@ class MobileBackupsViewModel @Inject constructor(
     private val repository: BrowseRepository,
     private val filesRepository: FilesRepository,
     private val shareRepository: ShareRepository,
+    private val shareController: co.golink.tester.ui.screens.browse.ShareController,
     private val downloader: FileDownloader,
     private val backupPreferences: AutoBackupPreferences,
     private val fileViewerSession: FileViewerSession,
@@ -114,14 +115,18 @@ class MobileBackupsViewModel @Inject constructor(
     val unreadNotifications: StateFlow<Int> = notificationsRepository.unreadCount
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
-    private val _shareState = MutableStateFlow<ShareDialogUiState?>(null)
-    val shareState: StateFlow<ShareDialogUiState?> = _shareState.asStateFlow()
+    val shareState: StateFlow<ShareDialogUiState?> = shareController.state
 
     val backupEnabled: StateFlow<Boolean> = backupPreferences.state
         .map { it.enabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, backupPreferences.enabled)
 
     init {
+        shareController.bind(
+            scope = viewModelScope,
+            onToast = { msg -> _state.update { it.copy(toast = msg) } },
+            onChanged = { _, _ -> reload() },
+        )
         // Restaura vista/ordenação guardadas (predefinição: lista + mais recente).
         _state.update {
             it.copy(
@@ -450,109 +455,24 @@ class MobileBackupsViewModel @Inject constructor(
     // ---- Partilha (espelha o fluxo do BrowseViewModel) ----
 
     fun openShareDialog(item: BrowseItem) {
-        _shareState.value = ShareDialogUiState(item = item, share = item.share)
+        shareController.open(item)
     }
 
     /** Para os Detalhes atualizarem visualizações/downloads com a folha aberta. */
     suspend fun fetchShare(token: String): Result<ShareInfo?> = shareRepository.get(token)
 
-    fun closeShareDialog() {
-        _shareState.value = null
-    }
+    fun closeShareDialog() = shareController.close()
 
-    fun createShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?) {
-        val current = _shareState.value ?: return
-        _shareState.value = current.copy(isWorking = true)
-        viewModelScope.launch {
-            shareRepository.create(current.item, password, permission, expirationMinutes, downloadLimit, viewLimit, null)
-                .onSuccess { info ->
-                    _shareState.update { it?.copy(share = info, isWorking = false) }
-                    _state.update { it.copy(toast = "Partilha criada".tr()) }
-                    reload()
-                }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(isWorking = false) }
-                    _state.update { it.copy(toast = FAILED_TOAST.tr()) }
-                }
-        }
-    }
+    fun createShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, emails: List<String> = emptyList()) =
+        shareController.create(password, permission, expirationMinutes, downloadLimit, viewLimit, emails)
 
-    fun updateCurrentShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, protected: Boolean) {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        _shareState.value = current.copy(isWorking = true)
-        viewModelScope.launch {
-            shareRepository.update(
-                token = token,
-                protected = protected,
-                password = password?.takeIf { it.isNotBlank() },
-                permission = permission,
-                expirationMinutes = expirationMinutes,
-                downloadLimit = downloadLimit,
-                viewLimit = viewLimit,
-                passwordTipAllowed = current.share?.passwordTipAllowed ?: false,
-                passwordTip = current.share?.passwordTip,
-            )
-                .onSuccess { info ->
-                    _shareState.update { it?.copy(share = info, isWorking = false) }
-                    _state.update { it.copy(toast = "Partilha actualizada".tr()) }
-                    reload()
-                }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(isWorking = false) }
-                    _state.update { it.copy(toast = FAILED_TOAST.tr()) }
-                }
-        }
-    }
+    fun updateCurrentShare(password: String?, permission: String?, expirationMinutes: Int?, downloadLimit: Int?, viewLimit: Int?, protected: Boolean) =
+        shareController.update(password, permission, expirationMinutes, downloadLimit, viewLimit, protected)
 
-    fun revokeCurrentShare() {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        _shareState.value = current.copy(isWorking = true)
-        viewModelScope.launch {
-            shareRepository.revoke(token)
-                .onSuccess {
-                    _shareState.value = null
-                    _state.update { it.copy(toast = "Partilha revogada".tr()) }
-                    reload()
-                }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(isWorking = false) }
-                    _state.update { it.copy(toast = FAILED_TOAST.tr()) }
-                }
-        }
-    }
-
-    fun fetchQrCode() {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        _shareState.value = current.copy(loadingQr = true)
-        viewModelScope.launch {
-            shareRepository.qrCode(token)
-                .onSuccess { svg -> _shareState.update { it?.copy(qrSvg = svg, loadingQr = false) } }
-                .onFailure { t ->
-                    _shareState.update { it?.copy(loadingQr = false) }
-                    _state.update { it.copy(toast = FAILED_TOAST.tr()) }
-                }
-        }
-    }
-
-    fun setEmailDialogVisible(visible: Boolean) {
-        _shareState.update { it?.copy(emailDialogVisible = visible) }
-    }
-
-    fun sendShareEmail(emails: List<String>) {
-        val current = _shareState.value ?: return
-        val token = current.share?.token ?: return
-        if (emails.isEmpty()) return
-        _shareState.value = current.copy(sendingEmail = true, emailDialogVisible = false)
-        viewModelScope.launch {
-            shareRepository.sendByEmail(token, emails)
-                .onSuccess { _state.update { it.copy(toast = "Email enviado".tr()) } }
-                .onFailure { t -> _state.update { it.copy(toast = FAILED_TOAST.tr()) } }
-            _shareState.update { it?.copy(sendingEmail = false) }
-        }
-    }
+    fun revokeCurrentShare() = shareController.revoke()
+    fun fetchQrCode() = shareController.fetchQrCode()
+    fun setEmailDialogVisible(visible: Boolean) = shareController.setEmailDialogVisible(visible)
+    fun sendShareEmail(emails: List<String>) = shareController.sendEmail(emails)
 
     private var reloadPending = false
 

@@ -355,6 +355,19 @@ object I18nPass {
         "err_step_up_password" to arrayOf("A password está incorreta.", "The password is incorrect.", "Le mot de passe est incorrect.", "La contraseña es incorrecta."),
         "err_step_up_expired" to arrayOf("A confirmação com passkey expirou. Confirma de novo.", "The passkey confirmation expired. Confirm again.", "La confirmation par passkey a expiré. Confirmez à nouveau.", "La confirmación con passkey ha caducado. Confirma de nuevo."),
         "export_sub_encrypted" to arrayOf("Ficheiro cifrado, protegido por uma password à tua escolha", "Encrypted file, protected by a password you choose", "Fichier chiffré, protégé par un mot de passe de votre choix", "Archivo cifrado, protegido por una contraseña que tú eliges"),
+        "img.title" to arrayOf("Imagens", "Images", "Images", "Imágenes"),
+        "img.add" to arrayOf("Adicionar imagem", "Add image", "Ajouter une image", "Añadir imagen"),
+        "img.remove" to arrayOf("Remover imagem", "Remove image", "Retirer l'image", "Quitar imagen"),
+        "img.hint" to arrayOf("Até {n} imagens. Cifradas neste aparelho com a chave do cofre antes do envio.", "Up to {n} images. Encrypted on this device with your vault key before upload.", "Jusqu'à {n} images. Chiffrées sur cet appareil avec la clé du coffre avant l'envoi.", "Hasta {n} imágenes. Cifradas en este dispositivo con la clave del cofre antes de subirlas."),
+        "img.limit" to arrayOf("Um item pode ter até {n} imagens.", "An item can have up to {n} images.", "Un élément peut contenir jusqu'à {n} images.", "Un elemento puede tener hasta {n} imágenes."),
+        "img.too_large" to arrayOf("Esta imagem é demasiado grande (máximo 8 MB).", "This image is too large (8 MB maximum).", "Cette image est trop volumineuse (8 Mo maximum).", "Esta imagen es demasiado grande (máximo 8 MB)."),
+        "img.bad_type" to arrayOf("Este ficheiro não é uma imagem suportada (JPG, PNG, WebP ou GIF).", "This file isn't a supported image (JPG, PNG, WebP or GIF).", "Ce fichier n'est pas une image prise en charge (JPG, PNG, WebP ou GIF).", "Este archivo no es una imagen compatible (JPG, PNG, WebP o GIF)."),
+        "img.upload_failed" to arrayOf("Não foi possível enviar as imagens. Tenta de novo.", "Couldn't upload the images. Try again.", "Impossible d'envoyer les images. Réessayez.", "No se pudieron subir las imágenes. Inténtalo de nuevo."),
+        "img.storage_full" to arrayOf("Não há espaço de armazenamento suficiente para estas imagens.", "Not enough storage space for these images.", "Espace de stockage insuffisant pour ces images.", "No hay suficiente espacio de almacenamiento para estas imágenes."),
+        "img.unavailable" to arrayOf("Esta imagem não está disponível.", "This image is unavailable.", "Cette image n'est pas disponible.", "Esta imagen no está disponible."),
+        "img.download" to arrayOf("Transferir", "Download", "Télécharger", "Descargar"),
+        "img.close" to arrayOf("Fechar", "Close", "Fermer", "Cerrar"),
+        "img.saved" to arrayOf("Imagem guardada.", "Image saved.", "Image enregistrée.", "Imagen guardada."),
     )
 }
 
