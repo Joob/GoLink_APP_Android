@@ -1313,6 +1313,8 @@ fun BrowseScreen(
                         onRetryStalled = viewModel::retryStalledUploads,
                         onOverwrite = viewModel::overwriteConflict,
                         onSkip = viewModel::skipConflict,
+                        onKeepBoth = viewModel::keepBothConflict,
+                        onResolveAll = viewModel::resolveAllConflicts,
                         onViewFiles = { viewModel.refresh(); viewModel.dismissCompletedUploads() },
                     )
                     }

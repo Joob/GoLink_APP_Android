@@ -63,10 +63,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import co.golink.tester.data.upload.UploadManager
 import co.golink.tester.data.upload.UploadTask
 import kotlin.math.roundToLong
 
-private enum class BannerState { Uploading, Failed, Done, Empty }
+private enum class BannerState { Uploading, Conflict, Failed, Done, Empty }
 
 @Composable
 fun UploadProgressBanner(
@@ -78,6 +79,9 @@ fun UploadProgressBanner(
     onRetryStalled: () -> Unit = {},
     onOverwrite: (String) -> Unit = {},
     onSkip: (String) -> Unit = {},
+    onKeepBoth: (String) -> Unit = {},
+    // "Aplicar a todos": a decisão vale para os conflitos listados e os que surgirem neste envio.
+    onResolveAll: (UploadManager.ConflictAction) -> Unit = {},
     onViewFiles: () -> Unit = {},
 ) {
     if (tasks.isEmpty()) return
@@ -86,6 +90,8 @@ fun UploadProgressBanner(
     val failed = tasks.count { it.state == UploadTask.State.Failed }
     val stalled = tasks.count { it.state == UploadTask.State.Stalled }
     val done = tasks.count { it.state == UploadTask.State.Completed }
+    val conflicts = tasks.count { it.state == UploadTask.State.Conflict }
+    var confirmReplaceAll by remember { mutableStateOf(false) }
     val total = tasks.size
     // Geral por bytes só sobre o que conta para chegar a 100%: concluídos + em
     // envio/fila. Falhados, conflitos e parados ficam de fora (antes um falhado
@@ -101,6 +107,8 @@ fun UploadProgressBanner(
 
     val bannerState = when {
         active > 0 -> BannerState.Uploading
+        // Conflitos à espera de decisão (antes caía em Empty: "Carregamento").
+        conflicts > 0 -> BannerState.Conflict
         failed > 0 || stalled > 0 -> BannerState.Failed
         done == total && total > 0 -> BannerState.Done
         else -> BannerState.Empty
@@ -141,6 +149,7 @@ fun UploadProgressBanner(
             done = done,
             failed = failed,
             stalled = stalled,
+            conflicts = conflicts,
             total = total,
             totalBytes = totalBytes,
             uploadedBytes = uploadedBytes,
@@ -172,6 +181,15 @@ fun UploadProgressBanner(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                // 2+ conflitos, ou 1 com o envio ainda a correr (podem surgir mais).
+                if (conflicts > 1 || (conflicts == 1 && active > 0)) {
+                    ConflictBulkBar(
+                        onReplaceAll = { confirmReplaceAll = true },
+                        onKeepAll = { onResolveAll(UploadManager.ConflictAction.KeepBoth) },
+                        onSkipAll = { onResolveAll(UploadManager.ConflictAction.Skip) },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                }
                 // ~4,5 linhas visíveis (a meia linha indica scroll). Lazy: com
                 // dezenas de milhares de tarefas só compõe as que estão no ecrã.
                 LazyColumn(
@@ -186,6 +204,7 @@ fun UploadProgressBanner(
                             onRetry = { onRetryTask(task.id) },
                             onOverwrite = { onOverwrite(task.id) },
                             onSkip = { onSkip(task.id) },
+                            onKeepBoth = { onKeepBoth(task.id) },
                         )
                     }
                 }
@@ -207,6 +226,42 @@ fun UploadProgressBanner(
             }
         }
     }
+    // "Substituir todos" apaga os ficheiros antigos de vez: confirma primeiro.
+    if (confirmReplaceAll) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmReplaceAll = false },
+            title = { Text("Substituir todos?".tr()) },
+            text = { Text("Os ficheiros existentes serão apagados de vez.".tr()) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmReplaceAll = false
+                    onResolveAll(UploadManager.ConflictAction.Replace)
+                }) { Text("Substituir todos".tr(), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmReplaceAll = false }) { Text("Cancelar".tr()) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ConflictBulkBar(onReplaceAll: () -> Unit, onKeepAll: () -> Unit, onSkipAll: () -> Unit) {
+    val padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+    Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)) {
+        Text("Aplicar a todos:".tr(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.TextButton(onClick = onReplaceAll, contentPadding = padding) {
+                Text("Substituir todos".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+            androidx.compose.material3.TextButton(onClick = onKeepAll, contentPadding = padding) {
+                Text("Manter todos".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            }
+            androidx.compose.material3.TextButton(onClick = onSkipAll, contentPadding = padding) {
+                Text("Ignorar todos".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
 }
 
 @Composable
@@ -216,6 +271,7 @@ private fun BannerHeader(
     done: Int,
     failed: Int,
     stalled: Int = 0,
+    conflicts: Int = 0,
     total: Int,
     totalBytes: Long,
     uploadedBytes: Long,
@@ -230,6 +286,11 @@ private fun BannerHeader(
             MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
             MaterialTheme.colorScheme.primary,
             Icons.Outlined.CloudUpload,
+        )
+        BannerState.Conflict -> Triple(
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+            MaterialTheme.colorScheme.tertiary,
+            Icons.Outlined.WarningAmber,
         )
         BannerState.Failed -> Triple(
             MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
@@ -249,6 +310,7 @@ private fun BannerHeader(
     }
     val title = when (state) {
         BannerState.Uploading -> "A carregar %d de %d".tr().format((done + 1).coerceAtMost(total), total)
+        BannerState.Conflict -> "A aguardar a tua decisão (%d)".tr().format(conflicts)
         BannerState.Failed -> when {
             failed == 0 -> "%d parado(s)".tr().format(stalled)
             else -> trPlural("%d ficheiro falhou", "%d ficheiros falharam", failed)
@@ -261,6 +323,7 @@ private fun BannerHeader(
             append("%s de %s".tr().format(humanBytes(uploadedBytes), humanBytes(totalBytes)))
             etaSeconds?.let { append(" · ~${humanEta(it)}") }
         }
+        BannerState.Conflict -> "Alguns ficheiros já existem no destino".tr()
         BannerState.Failed -> "%d de %d concluídos".tr().format(done, total)
         BannerState.Done -> "${humanBytes(totalBytes)} · ${"concluído".tr()}"
         BannerState.Empty -> ""
@@ -345,6 +408,7 @@ private fun UploadRow(
     onRetry: () -> Unit,
     onOverwrite: () -> Unit = {},
     onSkip: () -> Unit = {},
+    onKeepBoth: () -> Unit = {},
 ) {
     val isFailed = task.state == UploadTask.State.Failed
     val isConflict = task.state == UploadTask.State.Conflict
@@ -409,6 +473,20 @@ private fun UploadRow(
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
+            }
+            // Conflito: os três botões em linha própria (ao lado do nome não cabem).
+            if (isConflict) Row(verticalAlignment = Alignment.CenterVertically) {
+                val padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                // O backup automático não tem "Manter ambos" (o worker decide sozinho).
+                androidx.compose.material3.TextButton(onClick = onOverwrite, contentPadding = padding) {
+                    Text("Substituir".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                if (!task.mobileBackup) androidx.compose.material3.TextButton(onClick = onKeepBoth, contentPadding = padding) {
+                    Text("Manter ambos".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                }
+                androidx.compose.material3.TextButton(onClick = onSkip, contentPadding = padding) {
+                    Text("Ignorar".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -487,14 +565,8 @@ private fun UploadRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            UploadTask.State.Conflict -> Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.TextButton(onClick = onOverwrite, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Text("Substituir".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                }
-                androidx.compose.material3.TextButton(onClick = onSkip, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Text("Não substituir".tr(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            // Botões por baixo do nome (ver acima).
+            UploadTask.State.Conflict -> Unit
         }
     }
 }

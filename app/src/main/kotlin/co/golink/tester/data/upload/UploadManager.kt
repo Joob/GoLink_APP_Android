@@ -128,6 +128,10 @@ class UploadManager @Inject constructor(
         val treeUri: Uri? = null,
         // "Substituir" escolhido: retry/retoma têm de o manter (E2E não dá 409).
         val overwrite: Boolean = false,
+        // "Manter ambos" escolhido: o envio entra como duplicado ("nome (1).ext").
+        val keepBoth: Boolean = false,
+        // Nomes já na pasta de destino (conflito detetado no cliente): para o nome livre.
+        val takenNames: Set<String> = emptySet(),
     )
     private val sources = java.util.concurrent.ConcurrentHashMap<String, Source>()
 
@@ -175,8 +179,10 @@ class UploadManager @Inject constructor(
                 sizeBytes = metadata.size,
                 mobileBackup = mobileBackup,
             )
-            sources[task.id] = Source(uri, parentId, mobileBackup, backupFolder, backupPath, replacesId)
+            sources[task.id] = Source(uri, parentId, mobileBackup, backupFolder, backupPath, replacesId, takenNames = existingFiles.keys.toSet())
             update { list -> list + task }
+            // "Aplicar a todos" já escolhido neste envio: não volta a perguntar.
+            if (!mobileBackup) conflictPolicy?.let { resolveConflict(task.id, it) }
             return task.id to scope.launch { }
         }
         val task = UploadTask(
@@ -196,7 +202,7 @@ class UploadManager @Inject constructor(
     // ---- retoma após fechar a app ----------------------------------------------
 
     /** Regista o upload para sobreviver ao fecho da app (só uploads do utilizador). */
-    private fun track(taskId: String, uri: Uri, metadata: FileMetadata, parentId: String?, overwrite: Boolean = false, replacesId: String? = null, treeUri: Uri? = null) {
+    private fun track(taskId: String, uri: Uri, metadata: FileMetadata, parentId: String?, overwrite: Boolean = false, replacesId: String? = null, treeUri: Uri? = null, keepBoth: Boolean = false) {
         val userId = restoredFor ?: return
         if (uri.scheme == "file") return // temporários da própria app (ex. ficheiro de texto novo)
         // Sem permissão persistente o URI deixa de abrir quando o processo morre.
@@ -216,6 +222,7 @@ class UploadManager @Inject constructor(
                     treeUri = treeUri?.toString(),
                     overwrite = overwrite,
                     replacesId = replacesId,
+                    keepBoth = keepBoth,
                     mime = metadata.mimeType,
                 ),
         )
@@ -256,14 +263,15 @@ class UploadManager @Inject constructor(
                 }
                 continue
             }
-            val metadata = if (readable) readMetadata(uri) else recordMetadata(r)
+            // "Manter ambos": o nome do envio é o do registo ("nome (1).ext"), não o do original.
+            val metadata = if (readable) readMetadata(uri).let { if (r.keepBoth) it.copy(displayName = r.name) else it } else recordMetadata(r)
             // O ficheiro mudou desde então: o progresso guardado já não serve.
             if (readable && metadata.size != r.size) {
                 r.e2e?.tempPath?.let { File(it).delete() }
                 r.copyPath?.let { File(it).delete() }
                 resumeStore.update(r.taskId) { it.copy(size = metadata.size, chunks = null, e2e = null, copyPath = null) }
             }
-            sources[r.taskId] = Source(uri, r.parentId, replacesId = r.replacesId, treeUri = r.treeUri?.let(Uri::parse), overwrite = r.overwrite)
+            sources[r.taskId] = Source(uri, r.parentId, replacesId = r.replacesId, treeUri = r.treeUri?.let(Uri::parse), overwrite = r.overwrite, keepBoth = r.keepBoth)
             update { list ->
                 list + UploadTask(
                     id = r.taskId,
@@ -362,6 +370,10 @@ class UploadManager @Inject constructor(
     }
 
     private class ConflictException : RuntimeException("conflict")
+
+    /** Campo `keep_both` do pedido: só quando o utilizador escolheu "Manter ambos". */
+    private fun keepBothPart(taskId: String): RequestBody? =
+        if (sources[taskId]?.keepBoth == true) textPart("1") else null
 
     /** 413 com corpo {type:"upload_limit"}: o ficheiro passa o limite do plano do dono. */
     private class UploadLimitException(val limitFormatted: String) : RuntimeException("upload_limit")
@@ -469,8 +481,14 @@ class UploadManager @Inject constructor(
                         // responder 409 — voltar a Conflict fazia o botão parecer
                         // morto. Mostrar a falha com causa.
                         update { list -> list.map { if (it.id == taskId) it.copy(state = UploadTask.State.Failed, errorMessage = "O servidor recusou substituir o ficheiro (409)".tr()) else it } }
+                    } else if (sources[taskId]?.keepBoth == true) {
+                        // "Manter ambos" já ia no pedido (servidor antigo): sem ciclo.
+                        update { list -> list.map { if (it.id == taskId) it.copy(state = UploadTask.State.Failed, errorMessage = "Nome repetido no servidor".tr()) else it } }
                     } else {
                         update { list -> list.map { if (it.id == taskId) it.copy(state = UploadTask.State.Conflict, errorMessage = null) else it } }
+                        // "Aplicar a todos" neste envio: resolve já (o backup
+                        // automático decide por si no worker).
+                        if (!mobileBackup) conflictPolicy?.let { resolveConflict(taskId, it) }
                     }
                 } else if (t is UploadLimitException) {
                     forgetTask(taskId)
@@ -496,6 +514,7 @@ class UploadManager @Inject constructor(
             } finally {
                 if (permit) userUploadPermits.release()
                 lastPermille.remove(taskId)
+                if (!mobileBackup) clearConflictPolicyIfIdle()
                 // Só a própria entrada: um retry já pode ter posto um job novo.
                 coroutineContext[Job]?.let { jobs.remove(taskId, it) }
             }
@@ -527,6 +546,60 @@ class UploadManager @Inject constructor(
         runTask(taskId, source.uri, metadata, source.parentId, overwrite = true, mobileBackup = source.mobileBackup, backupFolder = source.backupFolder, backupPath = source.backupPath, replacesId = source.replacesId)
     }
 
+    /**
+     * "Manter ambos": envia na mesma, como duplicado. Conflito detetado no
+     * cliente (nome cifrado — o servidor só vê "•"): o nome livre escolhe-se
+     * aqui. Conflito vindo do 409 (nome em claro): `keep_both` e escolhe o servidor.
+     */
+    @Synchronized
+    fun keepBothConflict(taskId: String) {
+        val previous = sources[taskId] ?: return
+        if (previous.mobileBackup) return
+        val current = _tasks.value.firstOrNull { it.id == taskId } ?: return
+        if (current.state != UploadTask.State.Conflict) return
+        val name = if (previous.replacesId != null) {
+            val queued = _tasks.value.filter { it.id != taskId && !it.mobileBackup && sources[it.id]?.parentId == previous.parentId }.map { it.name }
+            co.golink.tester.domain.files.freeFileName(current.name, previous.takenNames + queued)
+        } else {
+            current.name
+        }
+        val source = previous.copy(keepBoth = true, overwrite = false, replacesId = null)
+        sources[taskId] = source
+        val metadata = readMetadata(source.uri).copy(displayName = name)
+        update { list -> list.map { if (it.id == taskId) it.copy(name = name, state = UploadTask.State.Queued, progress = 0f, errorMessage = null) else it } }
+        track(taskId, source.uri, metadata, source.parentId, treeUri = source.treeUri, keepBoth = true)
+        runTask(taskId, source.uri, metadata, source.parentId)
+    }
+
+    /** Decisão de um conflito de nome (linha do painel ou "aplicar a todos"). */
+    enum class ConflictAction { Replace, KeepBoth, Skip }
+
+    // "Aplicar a todos": vale para os conflitos deste envio — os listados e os
+    // que surgirem — até não haver uploads do utilizador em curso.
+    @Volatile
+    private var conflictPolicy: ConflictAction? = null
+
+    fun resolveConflict(taskId: String, action: ConflictAction) = when (action) {
+        ConflictAction.Replace -> overwriteConflict(taskId)
+        ConflictAction.KeepBoth -> keepBothConflict(taskId)
+        ConflictAction.Skip -> skipConflict(taskId)
+    }
+
+    fun resolveAllConflicts(action: ConflictAction) {
+        conflictPolicy = action
+        _tasks.value
+            .filter { it.state == UploadTask.State.Conflict && !it.mobileBackup }
+            .forEach { resolveConflict(it.id, action) }
+        clearConflictPolicyIfIdle()
+    }
+
+    private fun clearConflictPolicyIfIdle() {
+        val active = _tasks.value.any {
+            !it.mobileBackup && (it.state == UploadTask.State.Queued || it.state == UploadTask.State.Uploading)
+        }
+        if (!active) conflictPolicy = null
+    }
+
     fun skipConflict(taskId: String) {
         deleteCameraCapture(taskId)
         forgetTask(taskId)
@@ -545,6 +618,7 @@ class UploadManager @Inject constructor(
         forgetTask(taskId)
         sources.remove(taskId)
         update { list -> list.filter { it.id != taskId } }
+        clearConflictPolicyIfIdle()
         // Partes já recebidas pelo servidor: apaga-as já (senão ficavam 24 h).
         if (chunkName != null) scope.launch {
             runCatching { api.cancelChunks(co.golink.tester.network.CancelChunksBody(chunkName)) }
@@ -560,7 +634,7 @@ class UploadManager @Inject constructor(
         if (current.state != UploadTask.State.Failed && current.state != UploadTask.State.Stalled) return
         val metadata = metadataFor(taskId, source.uri).copy(displayName = current.name)
         update { list -> list.map { if (it.id == taskId) it.copy(state = UploadTask.State.Queued, progress = 0f, errorMessage = null, networkError = false, e2eLocked = false, overLimit = null, storageFull = false, encrypting = false, finalizing = false) else it } }
-        if (!source.mobileBackup) track(taskId, source.uri, metadata, source.parentId, overwrite = source.overwrite, replacesId = source.replacesId, treeUri = source.treeUri)
+        if (!source.mobileBackup) track(taskId, source.uri, metadata, source.parentId, overwrite = source.overwrite, replacesId = source.replacesId, treeUri = source.treeUri, keepBoth = source.keepBoth)
         runTask(taskId, source.uri, metadata, source.parentId, overwrite = source.overwrite, mobileBackup = source.mobileBackup, backupFolder = source.backupFolder, backupPath = source.backupPath, replacesId = source.replacesId)
     }
 
@@ -654,6 +728,7 @@ class UploadManager @Inject constructor(
                     extension = textPart(metadata.extension),
                     parentId = parentId?.let { textPart(it) },
                     overwriteExisting = if (overwrite) textPart("1") else null,
+                    keepBoth = keepBothPart(taskId),
                     file = filePart,
                 )
             } finally {
@@ -747,6 +822,7 @@ class UploadManager @Inject constructor(
                 extension = textPart(metadata.extension),
                 parentId = parentId?.let { textPart(it) },
                 overwriteExisting = if (overwrite) textPart("1") else null,
+                keepBoth = keepBothPart(taskId),
                 file = filePart,
                 encrypted = textPart("1"),
                 wrappedDataKey = textPart(wrapped),
@@ -1053,6 +1129,7 @@ class UploadManager @Inject constructor(
                         totalChunks = textPart(chunkCount.toString()),
                         overwriteExisting = if (overwrite && isLast) textPart("1") else null,
                         overwriteFileId = replacesId?.takeIf { overwrite && isLast }?.let { textPart(it) },
+                        keepBoth = if (isLast) keepBothPart(taskId) else null,
                         mobileBackup = if (mobileBackup) textPart("1") else null,
                         folder = if (mobileBackup) backupFolder?.takeIf { it.isNotBlank() }?.let { textPart(it) } else null,
                         devicePath = if (mobileBackup) backupPath?.takeIf { it.isNotBlank() }?.let { textPart(it) } else null,
@@ -1198,6 +1275,7 @@ class UploadManager @Inject constructor(
                         chunkIndex = textPart(chunkIndex.toString()),
                         totalChunks = textPart(chunkCount.toString()),
                         overwriteExisting = if (overwrite && isLast) textPart("1") else null,
+                        keepBoth = if (isLast) keepBothPart(taskId) else null,
                         mobileBackup = mobileFlag?.let { textPart(it) },
                         folder = backupBucket?.let { textPart(it) },
                         devicePath = if (mobileBackup) backupPath?.takeIf { it.isNotBlank() }?.let { textPart(it) } else null,
@@ -1248,6 +1326,7 @@ class UploadManager @Inject constructor(
                         chunkIndex = textPart(plainChunkIndex.toString()),
                         totalChunks = if (total > 0L) textPart(((total + CHUNK_SIZE - 1) / CHUNK_SIZE).toString()) else null,
                         overwriteExisting = if (overwrite && isLast) textPart("1") else null,
+                        keepBoth = if (isLast) keepBothPart(taskId) else null,
                         mobileBackup = mobileFlag?.let { textPart(it) },
                         folder = backupBucket?.let { textPart(it) },
                         devicePath = if (mobileBackup) backupPath?.takeIf { it.isNotBlank() }?.let { textPart(it) } else null,

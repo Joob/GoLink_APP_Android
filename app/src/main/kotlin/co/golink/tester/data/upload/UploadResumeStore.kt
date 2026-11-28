@@ -74,6 +74,8 @@ class UploadResumeStore(private val context: Context) {
         val treeUri: String? = null,
         val overwrite: Boolean = false,
         val replacesId: String? = null,
+        /** "Manter ambos": envia como duplicado, com o nome deste registo. */
+        val keepBoth: Boolean = false,
         val chunks: ChunkState? = null,
         val e2e: E2EState? = null,
         /** Cópia local de uma fonte sem posição (envio sem E2E por chunks). */

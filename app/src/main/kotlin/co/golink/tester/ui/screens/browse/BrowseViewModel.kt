@@ -1188,6 +1188,8 @@ class BrowseViewModel @Inject constructor(
     }
     fun overwriteConflict(taskId: String) = uploadManager.overwriteConflict(taskId)
     fun skipConflict(taskId: String) = uploadManager.skipConflict(taskId)
+    fun keepBothConflict(taskId: String) = uploadManager.keepBothConflict(taskId)
+    fun resolveAllConflicts(action: co.golink.tester.data.upload.UploadManager.ConflictAction) = uploadManager.resolveAllConflicts(action)
 
     fun openShareDialog(item: BrowseItem) = shareController.open(item)
 

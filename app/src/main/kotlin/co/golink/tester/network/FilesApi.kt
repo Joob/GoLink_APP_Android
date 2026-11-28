@@ -114,6 +114,8 @@ interface FilesApi {
         // E2E: qual o ficheiro a substituir — com o nome cifrado o servidor não
         // o consegue encontrar pelo nome.
         @Part("overwrite_file_id") overwriteFileId: RequestBody? = null,
+        // "Manter ambos": nome repetido entra como "nome (1).ext" em vez de 409.
+        @Part("keep_both") keepBoth: RequestBody? = null,
         @Part file: MultipartBody.Part,
         @Part("encrypted") encrypted: RequestBody? = null,
         @Part("wrapped_data_key") wrappedDataKey: RequestBody? = null,
@@ -249,6 +251,8 @@ interface FilesApi {
         @Part("total_chunks") totalChunks: RequestBody? = null,
         @Part("overwrite_existing") overwriteExisting: RequestBody?,
         @Part("overwrite_file_id") overwriteFileId: RequestBody? = null,
+        // "Manter ambos": nome repetido entra como "nome (1).ext" em vez de 409.
+        @Part("keep_both") keepBoth: RequestBody? = null,
         // Backup por chunks (vídeos grandes): marca a origem; o servidor monta
         // o caminho por tipo a partir da pasta de origem ("folder").
         @Part("mobile_backup") mobileBackup: RequestBody? = null,
