@@ -15,6 +15,21 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
+ * Grupo de um envio: a pasta de topo de um upload de pasta (uma linha para a
+ * pasta inteira, na listagem e no «A seguir» do painel) ou o próprio ficheiro
+ * solto. [dest] = pasta aberta quando o envio começou (não a subpasta final);
+ * [folderId] = id da pasta de topo já criada no servidor.
+ */
+@Serializable
+data class UploadGroup(
+    val key: String,
+    val name: String,
+    val folder: Boolean = false,
+    val dest: String? = null,
+    val folderId: String? = null,
+)
+
+/**
  * Retoma de uploads depois de a app ser fechada (ou morta pelo sistema).
  *
  * Guarda em filesDir a fila de uploads do utilizador e, para os ficheiros
@@ -83,6 +98,8 @@ class UploadResumeStore(private val context: Context) {
         val mime: String? = null,
         /** upload_key do backup automático (registo do worker, não do utilizador). */
         val backupKey: String? = null,
+        /** Grupo do envio (pasta de topo ou ficheiro solto); null nos registos antigos. */
+        val group: UploadGroup? = null,
         val updatedAt: Long = System.currentTimeMillis(),
     )
 

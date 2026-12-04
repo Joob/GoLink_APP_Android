@@ -457,7 +457,7 @@ fun FileViewerScreen(
                             val media = rememberPlayableMedia(file, viewModel)
                             if (media == null) MediaLoadingBox()
                             else AudioViewer(
-                                file = file,
+                                name = file.name,
                                 media = media,
                                 fileKey = file.id,
                                 isActive = page == state.currentIndex,
@@ -1043,7 +1043,7 @@ private fun TextViewer(
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun VideoViewer(media: PlayableMedia, fileKey: String, isActive: Boolean) {
+internal fun VideoViewer(media: PlayableMedia, fileKey: String, isActive: Boolean) {
     var isBuffering by remember(fileKey) { mutableStateOf(true) }
     val player = rememberMediaPlayer(media, fileKey, playWhenReady = isActive)
 
@@ -1079,8 +1079,8 @@ private fun VideoViewer(media: PlayableMedia, fileKey: String, isActive: Boolean
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun AudioViewer(
-    file: BrowseItem.File,
+internal fun AudioViewer(
+    name: String,
     media: PlayableMedia,
     fileKey: String,
     isActive: Boolean,
@@ -1139,7 +1139,7 @@ private fun AudioViewer(
         Spacer(Modifier.height(20.dp))
 
         Text(
-            text = file.name,
+            text = name,
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
@@ -1222,7 +1222,7 @@ private fun readAtMost(input: java.io.InputStream, max: Long, job: kotlinx.corou
 }
 
 @Composable
-private fun PdfViewer(
+internal fun PdfViewer(
     url: String,
     token: String?,
     fileKey: String,
@@ -1233,6 +1233,9 @@ private fun PdfViewer(
     onZoomedChange: (Boolean) -> Unit,
     // E2E: decifra em stream do download para o ficheiro (false = sem chave / E2E bloqueado).
     decryptTo: (suspend (java.io.InputStream, java.io.OutputStream) -> Boolean)? = null,
+    // PDF que já está no aparelho (anexo de uma nota, decifrado): escreve-o no ficheiro
+    // temporário em vez do download; [url] e [token] não são usados.
+    localSource: (suspend (java.io.OutputStream) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1271,7 +1274,15 @@ private fun PdfViewer(
             // lança o cancelamento — o finally abaixo garante que o claro não fica.
             var unlinked = false
             try {
-                val file = (if (decryptTo != null) e2eLoadGate else null).withPermitIfAny { withContext(Dispatchers.IO) {
+                val file = if (localSource != null) withContext(Dispatchers.IO) {
+                    try {
+                        cacheFile.outputStream().use { out -> localSource(out) }
+                    } catch (t: Throwable) {
+                        co.golink.tester.data.encryption.PlaintextCache.wipe(cacheFile)
+                        throw t
+                    }
+                    cacheFile
+                } else (if (decryptTo != null) e2eLoadGate else null).withPermitIfAny { withContext(Dispatchers.IO) {
                     val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
                     if (!token.isNullOrBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
                     conn.connectTimeout = 20_000

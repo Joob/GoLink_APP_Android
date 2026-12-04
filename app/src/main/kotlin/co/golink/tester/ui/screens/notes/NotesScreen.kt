@@ -11,6 +11,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +35,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Delete
@@ -182,6 +189,49 @@ fun NotesScreen(
     val sidebar by vm.sidebar.collectAsStateWithLifecycle()
     val drivePick by vm.drivePick.collectAsStateWithLifecycle()
 
+    // Anexos do aparelho (att_upload): folha de escolha → seletor do sistema → envio no ViewModel.
+    val attPick by vm.attPick.collectAsStateWithLifecycle()
+    val attProgress by vm.attProgress.collectAsStateWithLifecycle()
+    // Anexo aberto (att_open): visualizador da app por cima do editor; a WebView fica.
+    val attView by vm.attView.collectAsStateWithLifecycle()
+    // Escolha cujo seletor já foi aberto (a folha não volta enquanto ele está à frente).
+    var attLaunched by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0L) }
+    var attCameraUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val attFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.completeAttPick(it) }
+    val attPhotos = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(co.golink.tester.data.notes.NoteAttachments.MAX_PER_NOTE),
+    ) { vm.completeAttPick(it) }
+    val attPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { vm.completeAttPick(listOfNotNull(it)) }
+    val attCamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val captured = attCameraUri?.let(Uri::parse)
+        attCameraUri = null
+        if (ok && captured != null) vm.completeAttPick(listOf(captured), temporary = true)
+        else {
+            // Cancelada: não deixar o ficheiro (vazio ou parcial) na cache.
+            captured?.let(vm::discardAttCamera)
+            vm.completeAttPick(emptyList())
+        }
+    }
+    fun attFailed(message: String) {
+        vm.completeAttPick(emptyList())
+        Toast.makeText(context, message.tr(), Toast.LENGTH_SHORT).show()
+    }
+    fun attLaunchCamera() {
+        try {
+            val uri = vm.newAttCameraUri()
+            attCameraUri = uri.toString()
+            vm.expectExternal()
+            attCamera.launch(uri)
+        } catch (_: Exception) {
+            attCameraUri = null
+            attFailed("Não foi possível abrir a câmara.")
+        }
+    }
+    // A app declara CAMERA no manifesto: sem a permissão dada, a captura do sistema recusa.
+    val attCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) attLaunchCamera() else attFailed("Não foi possível abrir a câmara.")
+    }
+
     val homeState by homeVm.state.collectAsStateWithLifecycle()
     val homeSection by homeVm.section.collectAsStateWithLifecycle()
     // A lista é nativa; o editor de uma nota ainda é a página (WebView), carregada por
@@ -293,6 +343,18 @@ fun NotesScreen(
                 is NotesEvent.OpenUrl -> runCatching { uriHandler.openUri(e.url) }
                 is NotesEvent.OpenEvent -> openEvent(e.id)
                 is NotesEvent.Flushed -> pendingLeave.remove(e.token)?.invoke()
+                // «Abrir noutra app» no visualizador de anexos (escolha explícita).
+                is NotesEvent.ViewFile -> {
+                    vm.expectExternal()
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW).setDataAndType(e.uri, e.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                        )
+                    } catch (_: Exception) {
+                        // ActivityNotFoundException (nenhuma app) ou recusa do sistema.
+                        Toast.makeText(context, "Nenhuma aplicação consegue abrir este ficheiro.".tr(), Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
@@ -322,6 +384,9 @@ fun NotesScreen(
             else -> leave(onBack)
         }
     }
+
+    // Voltar durante o envio de anexos: cancela o que falta (a nota fica aberta).
+    BackHandler(enabled = attProgress != null) { vm.cancelAttUpload() }
 
     // Menu (gaveta) a partir do estado nativo.
     val nativeSidebar = remember(homeState, homeSection) {
@@ -425,6 +490,7 @@ fun NotesScreen(
                             NotesWebView(vm, visible = editorOpen, onView = { webView = it }, onClose = { closeEditor() }, onMenu = { scope.launch { drawerState.open() } })
                         }
                     }
+                    if (editorOpen) attProgress?.let { AttUploadingOverlay(it, onCancel = vm::cancelAttUpload) }
                     if (!editorOpen) {
                         // pointerInput: os toques não passam para a WebView escondida por baixo.
                         Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
@@ -457,6 +523,40 @@ fun NotesScreen(
             onPick = { vm.completeDrivePick(it) },
             title = nt("ins_file"),
             confirmLabel = { n -> if (n == 0) nt("insert") else "${nt("insert")} ($n)" },
+        )
+    }
+
+    attView?.let { view ->
+        // key: outro att_open com o visualizador aberto recomeça na página pedida.
+        androidx.compose.runtime.key(view) { NoteAttachmentViewer(vm, view, onClose = vm::closeAttView) }
+    }
+
+    attPick?.takeIf { it.id != attLaunched }?.let { pick ->
+        AttSourceSheet(
+            onDismiss = { vm.completeAttPick(emptyList()) },
+            onFiles = {
+                attLaunched = pick.id
+                vm.expectExternal()
+                runCatching { attFiles.launch(arrayOf("*/*")) }.onFailure { attFailed("Não foi possível abrir o seletor de ficheiros.") }
+            },
+            onPhotos = {
+                attLaunched = pick.id
+                vm.expectExternal()
+                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                // O seletor de várias só aceita um máximo fixo (>1): com um lugar, o de uma só.
+                runCatching { if (pick.remaining == 1) attPhoto.launch(request) else attPhotos.launch(request) }
+                    .onFailure { attFailed("Não foi possível abrir o seletor de ficheiros.") }
+            },
+            onCamera = {
+                attLaunched = pick.id
+                val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (granted) attLaunchCamera()
+                else {
+                    vm.expectExternal()
+                    runCatching { attCameraPermission.launch(android.Manifest.permission.CAMERA) }.onFailure { attFailed("Não foi possível abrir a câmara.") }
+                }
+            },
         )
     }
 
@@ -801,6 +901,61 @@ private fun CenterMessage(
                 Spacer(Modifier.height(16.dp))
                 action()
             }
+        }
+    }
+}
+
+/** De onde vem o anexo: ficheiros, fotografias ou a câmara (pedido att_upload da página). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AttSourceSheet(onDismiss: () -> Unit, onFiles: () -> Unit, onPhotos: () -> Unit, onCamera: () -> Unit) {
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.AttachFile, contentDescription = null, tint = NotesAmber, modifier = Modifier.size(20.dp))
+                Text("Anexar ficheiros".tr(), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(start = 12.dp))
+            }
+            AttSourceRow(Icons.Outlined.InsertDriveFile, "Ficheiros".tr(), onFiles)
+            AttSourceRow(Icons.Outlined.PhotoLibrary, "Fotografias".tr(), onPhotos)
+            AttSourceRow(Icons.Outlined.PhotoCamera, "Câmara".tr(), onCamera)
+        }
+    }
+}
+
+@Composable
+private fun AttSourceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(NotesAmber.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = NotesAmber, modifier = Modifier.size(20.dp))
+        }
+        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(start = 16.dp))
+    }
+}
+
+/** «A enviar…» por cima do editor enquanto os anexos sobem (a página espera pela resposta). */
+@Composable
+private fun AttUploadingOverlay(progress: NotesViewModel.AttProgress, onCancel: () -> Unit) {
+    // pointerInput: os toques não passam para o editor por baixo.
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).pointerInput(Unit) {}, contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(color = NotesAmber, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+            Text(
+                if (progress.total > 1) "A enviar %d de %d…".tr().format(progress.current, progress.total) else "A enviar…".tr(),
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            TextButton(onClick = onCancel) { Text("Cancelar".tr(), color = NotesAmber) }
         }
     }
 }

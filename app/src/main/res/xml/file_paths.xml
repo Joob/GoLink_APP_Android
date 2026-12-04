@@ -3,4 +3,6 @@
     <cache-path name="camera" path="camera/" />
     <!-- Recibos: PDF a partilhar (gerado no aparelho, apagado depois). -->
     <cache-path name="share" path="share/" />
+    <!-- Notes: anexo decifrado para abrir noutra app (apagado na abertura seguinte / ao sair das Notes). -->
+    <cache-path name="notes_att" path="notes-att/" />
 </paths>

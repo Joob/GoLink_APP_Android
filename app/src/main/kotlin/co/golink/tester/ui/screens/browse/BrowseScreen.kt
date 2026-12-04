@@ -356,6 +356,19 @@ fun BrowseScreen(
     val foreignActivityIds = remember(feedState.entries) { viewModel.activityReadOnlyIds() }
     val notOwnedActivityIds = remember(feedState.entries) { viewModel.activityNotOwnedIds() }
     val uploads by viewModel.uploads.collectAsStateWithLifecycle()
+    val uploadsPaused by viewModel.uploadsPaused.collectAsStateWithLifecycle()
+    var uploadSheetOpen by remember { mutableStateOf(false) }
+    // Uploads por terminar com destino na pasta aberta: linhas cinzentas na listagem.
+    val settledUploads by viewModel.settledUploads.collectAsStateWithLifecycle()
+    val uploadGhosts = remember(uploads, uploadsPaused, state.mode, settledUploads) {
+        val (show, dest) = when (val m = state.mode) {
+            is BrowseMode.Folder -> true to m.id
+            is BrowseMode.TeamFolder -> (m.id != null) to m.id
+            is BrowseMode.SharedWithMe -> (m.id != null) to m.id
+            else -> false to null
+        }
+        if (show) co.golink.tester.ui.components.buildUploadGhosts(uploads, dest, uploadsPaused, settledUploads) else emptyList()
+    }
     val moveJobs by viewModel.moveJobs.collectAsStateWithLifecycle()
     val user by shell.user.collectAsStateWithLifecycle()
     val unread by shell.unreadNotifications.collectAsStateWithLifecycle()
@@ -1019,7 +1032,7 @@ fun BrowseScreen(
                         state.error != null && state.items.isEmpty() -> {
                             EmptyState(title = "Não foi possível carregar".tr(), subtitle = state.error ?: "")
                         }
-                        state.items.isEmpty() -> {
+                        state.items.isEmpty() && uploadGhosts.isEmpty() -> {
                             EmptyState(
                                 title = (if (state.mode == BrowseMode.Shared) "Sem links públicos" else "Sem conteúdo").tr(),
                                 subtitle = when (state.mode) {
@@ -1047,8 +1060,12 @@ fun BrowseScreen(
                                 viewModel.enterSelectMode()
                                 viewModel.toggleSelection(it.id)
                             }
-                            val displayed = remember(state.items, state.filesOnly) {
-                                if (state.filesOnly) state.items.filterIsInstance<BrowseItem.File>() else state.items
+                            // A pasta de um upload de pasta já existe no servidor: enquanto a linha
+                            // de upload existir, a real fica escondida (sem duplicado).
+                            val ghostFolderIds = uploadGhosts.mapNotNull { it.folderId }.toSet()
+                            val displayed = remember(state.items, state.filesOnly, ghostFolderIds) {
+                                val base = if (state.filesOnly) state.items.filterIsInstance<BrowseItem.File>() else state.items
+                                if (ghostFolderIds.isEmpty()) base else base.filterNot { it is BrowseItem.Folder && it.id in ghostFolderIds }
                             }
                             // Secções recolhíveis (Pastas / meses / Ficheiros), como na web.
                             var collapsed by remember(state.mode) { mutableStateOf(setOf<String>()) }
@@ -1072,7 +1089,24 @@ fun BrowseScreen(
                                 else listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key
                                 viewModel.setZoomLevel(next)
                             }
-                            val keys = remember(sections, collapsed, zoom) { sectionKeys(sections, collapsed, strip = zoom >= 4) }
+                            // Linhas de upload: pastas no topo de «Pastas», ficheiros no topo da
+                            // primeira secção de ficheiros; sem secção onde caibam, no topo da lista.
+                            val folderGhosts = uploadGhosts.filter { it.folder }
+                            val fileGhosts = uploadGhosts.filterNot { it.folder }
+                            val firstFileKey = sections.firstOrNull { !it.folders }?.key
+                            val topGhosts = (if (sections.any { it.folders }) emptyList() else folderGhosts) +
+                                (if (firstFileKey == null) fileGhosts else emptyList())
+                            val ghostsFor: (MonthSection) -> List<co.golink.tester.ui.components.UploadGhost> = { s ->
+                                if (s.folders) folderGhosts else if (s.key == firstFileKey) fileGhosts else emptyList()
+                            }
+                            val onGhostClick: (co.golink.tester.ui.components.UploadGhost) -> Unit = { g ->
+                                val id = g.folderId
+                                if (g.folder && id != null) viewModel.openFolderById(id, g.name) else uploadSheetOpen = true
+                            }
+                            val ghostKeys = uploadGhosts.map { it.key to it.folder }
+                            val keys = remember(sections, collapsed, zoom, ghostKeys) {
+                                sectionKeys(sections, collapsed, strip = zoom >= 4, top = topGhosts.map { "up-${it.key}" }) { s -> ghostsFor(s).map { "up-${it.key}" } }
+                            }
                             LaunchedEffect(zoom) {
                                 val k = anchorKey ?: return@LaunchedEffect
                                 anchorKey = null
@@ -1140,6 +1174,12 @@ fun BrowseScreen(
                                     horizontalArrangement = Arrangement.spacedBy(gap),
                                     verticalArrangement = Arrangement.spacedBy(gap),
                                 ) {
+                                    items(
+                                        topGhosts,
+                                        key = { "up-${it.key}" },
+                                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                        contentType = { "upload" },
+                                    ) { g -> co.golink.tester.ui.components.UploadGhostRow(g, onClick = { onGhostClick(g) }) }
                                     // "Pastas" + secções por dia/mês/ano (data) ou "Ficheiros" (nome), recolhíveis.
                                     sections.forEach { section ->
                                     val isCollapsed = section.key in collapsed
@@ -1159,6 +1199,12 @@ fun BrowseScreen(
                                             )
                                         }
                                     }
+                                    if (!isCollapsed) items(
+                                        ghostsFor(section),
+                                        key = { "up-${it.key}" },
+                                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                        contentType = { "upload" },
+                                    ) { g -> co.golink.tester.ui.components.UploadGhostRow(g, onClick = { onGhostClick(g) }) }
                                     if (!isCollapsed && section.folders && zoom >= 4) {
                                         // Grelha compacta: as pastas numa faixa horizontal de chips.
                                         item(
@@ -1215,6 +1261,9 @@ fun BrowseScreen(
                                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
                                     verticalArrangement = Arrangement.spacedBy(if (zoom == 0) 8.dp else 6.dp),
                                 ) {
+                                    items(topGhosts, key = { "up-${it.key}" }, contentType = { "upload" }) { g ->
+                                        co.golink.tester.ui.components.UploadGhostRow(g, onClick = { onGhostClick(g) }, large = zoom == 0)
+                                    }
                                     // As mesmas secções recolhíveis da grelha.
                                     sections.forEach { section ->
                                     val isCollapsed = section.key in collapsed
@@ -1230,6 +1279,9 @@ fun BrowseScreen(
                                                 onToggleSelect = { viewModel.toggleSectionSelection(section.items.map { it.id }) },
                                             )
                                         }
+                                    }
+                                    if (!isCollapsed) items(ghostsFor(section), key = { "up-${it.key}" }, contentType = { "upload" }) { g ->
+                                        co.golink.tester.ui.components.UploadGhostRow(g, onClick = { onGhostClick(g) }, large = zoom == 0)
                                     }
                                     if (!isCollapsed) items(section.items, key = { it.id }) { item ->
                                         Box(Modifier.folderDropTarget(item, dragState)) {
@@ -1307,6 +1359,13 @@ fun BrowseScreen(
                     UploadProgressBanner(
                         tasks = browserUploads,
                         onDismiss = viewModel::clearAllUploads,
+                        paused = uploadsPaused,
+                        sheetOpen = uploadSheetOpen,
+                        onSheetOpenChange = { uploadSheetOpen = it },
+                        onPause = viewModel::pauseUploads,
+                        onResume = viewModel::resumeUploads,
+                        onCancelRemaining = viewModel::cancelRemainingUploads,
+                        onSkipGroup = viewModel::skipUploadGroup,
                         onCancelTask = viewModel::cancelUpload,
                         onRetryTask = viewModel::retryUpload,
                         onRetryFailed = viewModel::retryFailedUploads,
@@ -1952,11 +2011,19 @@ internal enum class DateGroup { DAY, MONTH, YEAR }
 internal const val FOLDERS_STRIP_KEY = "folders-strip"
 
 // Keys pela ordem em que a grelha/lista os emite (para manter o item do topo ao mudar de zoom).
-private fun sectionKeys(sections: List<MonthSection>, collapsed: Set<String>, strip: Boolean): List<Any> {
+private fun sectionKeys(
+    sections: List<MonthSection>,
+    collapsed: Set<String>,
+    strip: Boolean,
+    top: List<String> = emptyList(),
+    ghosts: (MonthSection) -> List<String> = { emptyList() },
+): List<Any> {
     val out = mutableListOf<Any>()
+    out.addAll(top)
     sections.forEach { s ->
         if (s.title != null) out += "sec-${s.key}"
         if (s.key in collapsed) return@forEach
+        out.addAll(ghosts(s))
         if (s.folders && strip) out += FOLDERS_STRIP_KEY else s.items.forEach { out += it.id }
     }
     return out

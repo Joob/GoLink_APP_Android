@@ -40,10 +40,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -232,8 +235,17 @@ class BrowseViewModel @Inject constructor(
         )
     }
 
+    // Amostrado: o progresso emite até 1000×/ficheiro (×3 em paralelo) e cada
+    // emissão recompunha o ecrã inteiro.
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
     val uploads: StateFlow<List<UploadTask>> = uploadManager.tasks
+        .sample(UPLOADS_SAMPLE_MS)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // Envios concluídos que a listagem já reflete: até lá a linha de upload
+    // fica à vista (sem o buraco entre ela sair e a linha real chegar).
+    private val _settledUploads = MutableStateFlow<Set<String>>(emptySet())
+    val settledUploads: StateFlow<Set<String>> = _settledUploads.asStateFlow()
 
     // E2E Fase 2: decifra os nomes das favoritas (re-emite ao desbloquear).
     val favouriteFolders: StateFlow<List<BrowseItem.Folder>> =
@@ -309,12 +321,13 @@ class BrowseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            uploadManager.completedTick.collect { t ->
-                if (t > 0) {
-                    // Itens novos podem ter ficado selados ao dono (Team Folder).
-                    teamsRepository.invalidateClearedNames()
-                    loadCurrent()
-                }
+            // Recarga silenciosa e no máximo uma a cada 1,5 s: antes cada ficheiro
+            // concluído esvaziava a lista (esqueleto, scroll no topo, páginas perdidas).
+            uploadManager.completedTick.filter { it > 0 }.conflate().collect {
+                // Itens novos podem ter ficado selados ao dono (Team Folder).
+                teamsRepository.invalidateClearedNames()
+                loadCurrent(silent = true)
+                delay(UPLOAD_RELOAD_GAP_MS)
             }
         }
         viewModelScope.launch {
@@ -1103,9 +1116,17 @@ class BrowseViewModel @Inject constructor(
             }
             // A permissão persistente é da árvore: guarda-a para retomar após fechar a app.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                targets.forEach { (uri, folderId) -> uploadManager.enqueueWithId(uri, folderId, treeUri = treeUri) }
+                // Um grupo por pasta de topo: uma só linha na listagem e no «A seguir».
+                val group = co.golink.tester.data.upload.UploadGroup(
+                    key = "d|${folderIds.getValue(rootName)}",
+                    name = rootName,
+                    folder = true,
+                    dest = parentId,
+                    folderId = folderIds.getValue(rootName),
+                )
+                targets.forEach { (uri, folderId) -> uploadManager.enqueueWithId(uri, folderId, treeUri = treeUri, group = group) }
             }
-            loadCurrent()
+            loadCurrent(silent = true)
             _state.update { it.copy(toast = "%d ficheiro(s) na fila".tr().format(entries.size)) }
         }
     }
@@ -1177,13 +1198,25 @@ class BrowseViewModel @Inject constructor(
     fun retryUpload(taskId: String) = uploadManager.retry(taskId)
     fun retryFailedUploads() = uploadManager.retryFailed()
     fun retryStalledUploads() = uploadManager.retryStalled()
+    val uploadsPaused: StateFlow<Boolean> = uploadManager.paused
+    fun pauseUploads() = uploadManager.pause()
+    fun resumeUploads() = uploadManager.resume()
+    fun cancelRemainingUploads() {
+        uploadManager.cancelRemaining()
+        _state.update { it.copy(toast = "Uploads cancelados".tr()) }
+        loadCurrent(silent = true)
+    }
+    fun skipUploadGroup(key: String) {
+        uploadManager.skipGroup(key)
+        _state.update { it.copy(toast = "Upload cancelado".tr()) }
+    }
     fun clearAllUploads() {
-        val had = uploads.value.any { !it.mobileBackup && (it.state == UploadTask.State.Uploading || it.state == UploadTask.State.Queued) }
+        val had = uploadManager.tasks.value.any { !it.mobileBackup && (it.state == UploadTask.State.Uploading || it.state == UploadTask.State.Queued) }
         // Só os do explorador: os backups têm o seu ecrã (antes eram cancelados por arrasto).
         uploadManager.clearAll(includeBackups = false)
         if (had) {
             _state.update { it.copy(toast = "Uploads cancelados".tr()) }
-            loadCurrent() // refresh de confirmação
+            loadCurrent(silent = true) // refresh de confirmação
         }
     }
     fun overwriteConflict(taskId: String) = uploadManager.overwriteConflict(taskId)
@@ -1591,6 +1624,9 @@ class BrowseViewModel @Inject constructor(
     private var loadMoreJob: Job? = null
 
     private fun loadCurrent(silent: Boolean = false) {
+        // Carregamento normal a meio (lista vazia + esqueleto): uma silenciosa que
+        // o cancelasse e falhasse deixava o esqueleto preso — recomeça-o como normal.
+        if (silent && _state.value.isLoading) return loadCurrent(silent = false)
         loadJob?.cancel()
         loadMoreJob?.cancel()
         if (_state.value.isLoadingMore) _state.update { it.copy(isLoadingMore = false) }
@@ -1612,6 +1648,9 @@ class BrowseViewModel @Inject constructor(
             loadRecentActivity(silent)
             return
         }
+        // O que já estava concluído antes do pedido sair vem nesta listagem.
+        val doneBefore = uploadManager.tasks.value
+            .filter { it.state == UploadTask.State.Completed }.mapTo(HashSet()) { it.id }
         loadJob = viewModelScope.launch {
             when (mode) {
                 // A lista vem do utilizador: refresca-o (pull-to-refresh, após apagar/mover/renomear).
@@ -1630,6 +1669,8 @@ class BrowseViewModel @Inject constructor(
             }
             // Baseline do polling logo a seguir à lista (não 5 s depois): nada se perde entretanto.
             if (!silent && pollJob?.isActive == true) pollFolderOnce()
+        }.also { job ->
+            job.invokeOnCompletion { cause -> if (cause == null) _settledUploads.value = doneBefore }
         }
     }
 
@@ -1983,5 +2024,7 @@ class BrowseViewModel @Inject constructor(
     companion object {
         private const val RELOAD_MS = 1500L
         private const val POLL_INTERVAL_MS = 5_000L
+        private const val UPLOADS_SAMPLE_MS = 400L
+        private const val UPLOAD_RELOAD_GAP_MS = 1_500L
     }
 }

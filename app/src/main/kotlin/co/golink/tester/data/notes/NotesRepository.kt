@@ -665,6 +665,14 @@ class NotesRepository @Inject constructor(
         http.put("/notes/$id/files", buildJsonObject { put("files", files) })
     }
 
+    /**
+     * Anexos que o documento ainda refere (ids): o servidor larga os outros — notesSyncAttachments
+     * na web, depois de cada gravação e de restaurar uma versão.
+     */
+    suspend fun syncAttachments(id: String, ids: JsonArray) {
+        http.put("/notes/$id/attachments", buildJsonObject { put("ids", ids) })
+    }
+
     // ---- versões (Histórico) -------------------------------------------------
 
     suspend fun loadVersions(id: String): Pair<List<NoteVersion>, Int> {
@@ -726,14 +734,26 @@ class NotesRepository @Inject constructor(
         withContent(id, fresh = true) { docId, _ -> if (id !in incompleteContent) saveDerived(id, docId) }
     }
 
-    /** Meta, tarefas e ficheiros derivados de um Y.Doc do núcleo. */
+    /** Meta, tarefas, ficheiros e anexos derivados de um Y.Doc do núcleo. */
     suspend fun saveDerived(id: String, docId: String) {
         val derived = Json.parseToJsonElement(core.derive(docId)) as? JsonObject ?: return
         coroutineScope {
             val a = async { saveMeta(id, NoteMeta.from(derived["meta"] as? JsonObject)) }
             val b = async { syncTasks(id, derived["tasks"] as? JsonArray ?: JsonArray(emptyList())) }
             val c = async { syncFiles(id, derived["files"] as? JsonArray ?: JsonArray(emptyList())) }
-            a.await(); b.await(); c.await()
+            // Só com a lista do núcleo: sem ela (núcleo antigo) uma lista vazia apagava os anexos todos.
+            // Falhar aqui não desfaz o resto (ficam só anexos órfãos até à gravação seguinte).
+            val d = (derived["attachments"] as? JsonArray)?.let { ids ->
+                async {
+                    try {
+                        syncAttachments(id, ids)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            a.await(); b.await(); c.await(); d?.await()
         }
     }
 }

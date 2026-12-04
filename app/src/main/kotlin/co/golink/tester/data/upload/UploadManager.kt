@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
@@ -65,6 +66,9 @@ data class UploadTask(
     val encryptProgress: Float = 0f,
     // Último byte enviado: o servidor está a juntar as partes (cancelar já não o desfaz).
     val finalizing: Boolean = false,
+    // Pasta de topo (upload de pasta) ou o próprio ficheiro: linhas de upload
+    // na listagem e «A seguir» do painel.
+    val group: UploadGroup? = null,
 ) {
     // Stalled: sem bytes a avançar durante 60 s — abortado e posto de lado, com
     // a retoma guardada, até o utilizador carregar em "Reenviar".
@@ -162,8 +166,12 @@ class UploadManager @Inject constructor(
         backupPath: String? = null,
         existingFiles: Map<String, String> = emptyMap(),
         treeUri: Uri? = null,
+        group: UploadGroup? = null,
     ): Pair<String, Job> {
         val metadata = readMetadata(uri)
+        val taskId = UUID.randomUUID().toString()
+        // Ficheiro solto: o grupo é ele próprio, na pasta de destino.
+        val taskGroup = if (mobileBackup) null else group ?: UploadGroup(key = "f|$taskId", name = metadata.displayName, dest = parentId)
 
         // Nome cifrado: o servidor guarda o placeholder e NÃO consegue detetar o
         // duplicado (o 409 só existe no caminho em claro), por isso o "substituir?"
@@ -172,26 +180,28 @@ class UploadManager @Inject constructor(
         val replacesId = existingFiles[metadata.displayName]
         if (e2eKeyManager.canSealNames && replacesId != null) {
             val task = UploadTask(
-                id = UUID.randomUUID().toString(),
+                id = taskId,
                 name = metadata.displayName,
                 progress = 0f,
                 state = UploadTask.State.Conflict,
                 sizeBytes = metadata.size,
                 mobileBackup = mobileBackup,
+                group = taskGroup,
             )
-            sources[task.id] = Source(uri, parentId, mobileBackup, backupFolder, backupPath, replacesId, takenNames = existingFiles.keys.toSet())
+            sources[task.id] = Source(uri, parentId, mobileBackup, backupFolder, backupPath, replacesId, treeUri = treeUri, takenNames = existingFiles.keys.toSet())
             update { list -> list + task }
             // "Aplicar a todos" já escolhido neste envio: não volta a perguntar.
             if (!mobileBackup) conflictPolicy?.let { resolveConflict(task.id, it) }
             return task.id to scope.launch { }
         }
         val task = UploadTask(
-            id = UUID.randomUUID().toString(),
+            id = taskId,
             name = metadata.displayName,
             progress = 0f,
             state = UploadTask.State.Queued,
             sizeBytes = metadata.size,
             mobileBackup = mobileBackup,
+            group = taskGroup,
         )
         sources[task.id] = Source(uri, parentId, mobileBackup, backupFolder, backupPath, treeUri = treeUri)
         update { list -> list + task }
@@ -210,6 +220,7 @@ class UploadManager @Inject constructor(
             resolver.takePersistableUriPermission(treeUri ?: uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val existing = resumeStore.get(taskId)
+        val group = _tasks.value.firstOrNull { it.id == taskId }?.group
         resumeStore.put(
             existing?.copy(overwrite = overwrite || existing.overwrite, replacesId = replacesId ?: existing.replacesId)
                 ?: UploadResumeStore.Record(
@@ -224,6 +235,7 @@ class UploadManager @Inject constructor(
                     replacesId = replacesId,
                     keepBoth = keepBoth,
                     mime = metadata.mimeType,
+                    group = group,
                 ),
         )
     }
@@ -259,6 +271,7 @@ class UploadManager @Inject constructor(
                         state = UploadTask.State.Failed,
                         sizeBytes = r.size,
                         errorMessage = "Sem acesso ao ficheiro · escolhe-o outra vez para enviar".tr(),
+                        group = r.group ?: UploadGroup(key = "f|${r.taskId}", name = r.name, dest = r.parentId),
                     )
                 }
                 continue
@@ -279,6 +292,7 @@ class UploadManager @Inject constructor(
                     progress = 0f,
                     state = UploadTask.State.Queued,
                     sizeBytes = metadata.size,
+                    group = r.group ?: UploadGroup(key = "f|${r.taskId}", name = metadata.displayName, dest = r.parentId),
                 )
             }
             runTask(r.taskId, uri, metadata, r.parentId, overwrite = r.overwrite, replacesId = r.replacesId)
@@ -413,7 +427,16 @@ class UploadManager @Inject constructor(
             // uma pasta de 100 ficheiros cifrava e enviava os 100 ao mesmo tempo).
             // O backup automático já tem o seu limite no worker.
             val permit = !mobileBackup
-            if (permit) userUploadPermits.acquire()
+            if (permit) {
+                // Em pausa nada arranca: espera pelo «Retomar» (antes e depois de
+                // ter vaga — a pausa pode chegar enquanto se espera por ela).
+                while (true) {
+                    _paused.first { !it }
+                    userUploadPermits.acquire()
+                    if (!_paused.value) break
+                    userUploadPermits.release()
+                }
+            }
             try {
                 // Mobile backup: ficheiros até 25 MB vão no endpoint single-shot
                 // (marca source=mobile_backup). Acima disso, um único pedido
@@ -597,7 +620,66 @@ class UploadManager @Inject constructor(
         val active = _tasks.value.any {
             !it.mobileBackup && (it.state == UploadTask.State.Queued || it.state == UploadTask.State.Uploading)
         }
-        if (!active) conflictPolicy = null
+        if (!active) {
+            conflictPolicy = null
+            // Fila vazia: a pausa acaba (senão o próximo envio não arrancava).
+            _paused.value = false
+        }
+    }
+
+    // ---- pausa da fila (uploads do utilizador) ---------------------------------
+
+    private val _paused = MutableStateFlow(false)
+    /** Fila em pausa (painel de uploads). Não sobrevive a fechar a app. */
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
+
+    /**
+     * Pausa: os ficheiros em envio são interrompidos e voltam a «em fila» com a
+     * retoma guardada (partes aceites, ciphertext) — nada é apagado no servidor.
+     * Os que já estão a finalizar terminam. Em pausa nada arranca ([runTask]).
+     */
+    @Synchronized
+    fun pause() {
+        val user = _tasks.value.filter { !it.mobileBackup }
+        if (_paused.value || user.none { it.state == UploadTask.State.Queued || it.state == UploadTask.State.Uploading }) return
+        _paused.value = true
+        val interrupted = user.filter { it.state == UploadTask.State.Uploading && !it.finalizing }.map { it.id }.toSet()
+        interrupted.forEach { jobs.remove(it)?.cancel() }
+        update { list ->
+            list.map {
+                if (it.id in interrupted && it.state == UploadTask.State.Uploading && !it.finalizing) {
+                    it.copy(state = UploadTask.State.Queued, encrypting = false, waitingForNetwork = false)
+                } else it
+            }
+        }
+    }
+
+    /** Retomar: volta a lançar os interrompidos (continuam das partes aceites); os outros já esperavam. */
+    @Synchronized
+    fun resume() {
+        if (!_paused.value) return
+        _paused.value = false
+        _tasks.value
+            .filter { !it.mobileBackup && it.state == UploadTask.State.Queued && !jobs.containsKey(it.id) }
+            .forEach { task ->
+                val source = sources[task.id] ?: return@forEach
+                val metadata = runCatching { metadataFor(task.id, source.uri).copy(displayName = task.name) }.getOrNull() ?: return@forEach
+                runTask(task.id, source.uri, metadata, source.parentId, overwrite = source.overwrite, replacesId = source.replacesId)
+            }
+    }
+
+    /** «Cancelar restantes»: sai o que está em fila ou em envio; os concluídos ficam. */
+    fun cancelRemaining() {
+        _tasks.value
+            .filter { !it.mobileBackup && (it.state == UploadTask.State.Queued || it.state == UploadTask.State.Uploading) && !it.finalizing }
+            .forEach { cancel(it.id) }
+    }
+
+    /** «Ignorar pasta»: cancela o que falta enviar desse grupo (os já enviados ficam). */
+    fun skipGroup(key: String) {
+        _tasks.value
+            .filter { !it.mobileBackup && it.group?.key == key && it.state != UploadTask.State.Completed && !it.finalizing }
+            .forEach { cancel(it.id) }
     }
 
     fun skipConflict(taskId: String) {
@@ -605,6 +687,7 @@ class UploadManager @Inject constructor(
         forgetTask(taskId)
         sources.remove(taskId)
         update { list -> list.filter { it.id != taskId } }
+        clearConflictPolicyIfIdle()
     }
 
     // Synchronized (o mesmo lock do retry/overwriteConflict): antes, um retry
@@ -653,6 +736,7 @@ class UploadManager @Inject constructor(
         _tasks.value.filter { it.id !in keptIds }.forEach { deleteCameraCapture(it.id); forgetTask(it.id) }
         sources.keys.retainAll(keptIds)
         update { list -> list.filter { it.id in keptIds } }
+        clearConflictPolicyIfIdle()
     }
 
     // O worker de backup chama isto após cada lote: um backup completo da
@@ -704,6 +788,7 @@ class UploadManager @Inject constructor(
             sources.keys.removeAll(targets)
             update { list -> list.filterNot { it.id in targets } }
         }
+        clearConflictPolicyIfIdle()
     }
 
     private suspend fun uploadSingle(
