@@ -859,7 +859,9 @@ class BrowseViewModel @Inject constructor(
     fun rename(item: BrowseItem, newName: String, appearance: co.golink.tester.domain.files.FolderAppearance? = null) {
         viewModelScope.launch {
             // Pela localização do item (em Recentes/Favoritos pode estar numa equipa).
-            val private = !(item is BrowseItem.Folder && item.isTeamFolder) && isPrivateTarget(item.parentId)
+            // A marca do próprio item manda (a árvore pode não conhecer a pasta de equipa de outro dono).
+            val private = !(item is BrowseItem.Folder && item.isTeamFolder) &&
+                (item as? BrowseItem.File)?.inTeamFolder != true && isPrivateTarget(item.parentId)
             filesRepository.rename(item, newName.trim(), encryptName = private, appearance = appearance)
                 .onSuccess { _state.update { it.copy(toast = "Renomeado".tr()) }; loadCurrent() }
                 .onFailure { t -> _state.update { it.copy(toast = failText(t)) } }

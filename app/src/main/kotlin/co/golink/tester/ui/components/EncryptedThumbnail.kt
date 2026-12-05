@@ -67,7 +67,7 @@ class EncryptedThumbnailLoader @Inject constructor(
             cache.get(fileId)?.let { return@withContext it }
             val wrapped = userEncryptionApi.fileKey(fileId).body()?.wrapped_data_key
                 ?: return@withContext null.also { failed.add(fileId) }
-            val dataKey = e2eKeyManager.openFileDataKey(wrapped)
+            val dataKey = e2eKeyManager.openFileDataKey(wrapped, fileId)
 
             val resp = filesApi.downloadEncryptedThumbnail(fileId)
             if (!resp.isSuccessful) {

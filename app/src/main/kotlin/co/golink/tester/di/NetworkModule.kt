@@ -76,11 +76,13 @@ object NetworkModule {
         hostRewrite: HostRewriteInterceptor,
         auth: AuthInterceptor,
         sessionGuard: SessionGuardInterceptor,
+        e2eSetup: co.golink.tester.network.interceptors.E2ESetupInterceptor,
         appLogger: AppLoggerInterceptor,
     ): OkHttpClient = base.newBuilder()
         .addInterceptor(hostRewrite)
         .addInterceptor(auth)
         .addInterceptor(sessionGuard)
+        .addInterceptor(e2eSetup)
         .addInterceptor(appLogger)
         .build()
 

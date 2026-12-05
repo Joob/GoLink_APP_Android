@@ -254,7 +254,7 @@ class FileViewerViewModel @Inject constructor(
             return null
         }
         val wrapped = resp?.body()?.wrapped_data_key ?: return null
-        val key = runCatching { e2eKeyManager.openFileDataKey(wrapped) }.getOrNull() ?: return null
+        val key = runCatching { e2eKeyManager.openFileDataKey(wrapped, file.id) }.getOrNull() ?: return null
         dataKeys[file.id] = key
         return key
     }

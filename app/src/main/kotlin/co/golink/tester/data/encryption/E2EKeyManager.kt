@@ -6,6 +6,7 @@ import co.golink.tester.network.UserEncryptionApi
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -40,6 +41,21 @@ class E2EKeyManager @Inject constructor(
     // tabela e bloqueamos a navegação (só quando configurado E trancado).
     private val _configured = MutableStateFlow(false)
     val configured: StateFlow<Boolean> = _configured.asStateFlow()
+
+    // O servidor disse que a conta NÃO tem chaves (E2E obrigatório): a listagem
+    // esconde-se e o gate pede a configuração. false enquanto não se sabe.
+    private val _setupRequired = MutableStateFlow(false)
+    val setupRequired: StateFlow<Boolean> = _setupRequired.asStateFlow()
+
+    /** 409 `e2e_setup_required` do servidor (ver E2ESetupInterceptor). */
+    fun markSetupRequired() {
+        if (isUnlocked) return
+        _configured.value = false
+        _setupRequired.value = true
+    }
+
+    /** A chave pública fixada no último desbloqueio (pode ainda não estar verificada). */
+    fun pinnedPublicKeyOrNull(): String? = pinnedPublicKeyB64
 
     @Volatile private var publicKeyB64: String? = null
     @Volatile private var publicKey: ByteArray? = null
@@ -120,7 +136,7 @@ class E2EKeyManager @Inject constructor(
      */
     suspend fun checkConfigured(): Boolean? =
         runCatching { api.get() }.getOrNull()?.takeIf { it.isSuccessful }?.body()?.configured
-            ?.also { _configured.value = it }
+            ?.also { _configured.value = it; _setupRequired.value = !it && !isUnlocked }
 
     /**
      * Como [configured], mas seguro em processos sem UI (ex.: backup automático):
@@ -352,6 +368,33 @@ class E2EKeyManager @Inject constructor(
         return Envelope.openDataKey(Envelope.unb64(wrappedDataKeyB64), pk, sk)
     }
 
+    // ---- chave própria inválida (re-selagem) ----
+    private val badKeyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private val badKeyReported = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Como [openFileDataKey], mas se a linha de [fileId] não abrir com a privada
+     * desta conta (selada a uma chave antiga, ou corrompida) pede ao servidor que
+     * a apague — o heal das equipas só sela a quem NÃO tem linha, por isso ficava
+     * "sem acesso" para sempre. Só com o par local comprovado (senão o problema é
+     * deste aparelho); o servidor só apaga em ficheiros de equipa e se outra
+     * pessoa tiver a chave. Uma vez por ficheiro. A exceção original segue.
+     */
+    fun openFileDataKey(wrappedDataKeyB64: String, fileId: String): ByteArray = try {
+        openFileDataKey(wrappedDataKeyB64)
+    } catch (e: Exception) {
+        reportBadFileKey(fileId)
+        throw e
+    }
+
+    private fun reportBadFileKey(fileId: String) {
+        val pk = publicKey ?: return
+        val sk = secretKey ?: return
+        if (!runCatching { Envelope.publicFromSecret(sk).contentEquals(pk) }.getOrDefault(false)) return
+        if (!badKeyReported.add(fileId)) return
+        badKeyScope.launch { runCatching { api.deleteFileKey(fileId) } }
+    }
+
     /** Sela uma data key à própria chave pública (para upload). */
     fun sealForSelf(dataKey: ByteArray): String {
         val pk = sealingPublicKey ?: error("e2e locked")
@@ -553,6 +596,8 @@ class E2EKeyManager @Inject constructor(
         runCatching { co.golink.tester.data.settings.EncryptedPrefs.create(context, E2EShareService.SHARE_KEYS_PREFS).edit().clear().apply() }
         _unlocked.value = false
         _configured.value = false
+        _setupRequired.value = false
+        badKeyReported.clear()
         onLockCallbacks.forEach { runCatching { it() } }
     }
 
@@ -570,6 +615,7 @@ class E2EKeyManager @Inject constructor(
         pinPrefs.edit().putString(PIN_KEY, pubB64).apply()
         _unlocked.value = true
         _configured.value = true
+        _setupRequired.value = false
     }
 
     private companion object {

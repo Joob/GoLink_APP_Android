@@ -96,6 +96,7 @@ class UploadManager @Inject constructor(
     private val api: FilesApi,
     private val e2eKeyManager: E2EKeyManager,
     private val e2eShareService: co.golink.tester.data.encryption.E2EShareService,
+    private val keyPins: co.golink.tester.data.encryption.E2EKeyPins,
     private val connectivity: co.golink.tester.data.network.ConnectivityMonitor,
     private val sessionManager: co.golink.tester.data.auth.SessionManager,
     private val deviceIdentity: co.golink.tester.data.device.DeviceIdentity,
@@ -847,7 +848,10 @@ class UploadManager @Inject constructor(
         // recebem-na depois via share-key. Sem team folder, dono = próprio.
         val memberKeys = parentId?.let { folderMemberKeys(it) }
         val ownerPublicKey = memberKeys?.owner?.public_key
-        val recipients = memberKeys?.recipients.orEmpty().filter { !it.public_key.isNullOrBlank() }
+        // Chaves fixadas (TOFU): a do dono mudou → não se envia (a linha primária é selada a
+        // ela); membros com a chave mudada ficam de fora até serem confirmados (o heal sela depois).
+        if (!keyPins.vet(memberKeys?.owner?.user_id, ownerPublicKey)) throw co.golink.tester.data.encryption.KeyChangedException()
+        val recipients = memberKeys?.recipients.orEmpty().filter { !it.public_key.isNullOrBlank() && keyPins.vet(it.user_id, it.public_key) }
         // O servidor devolve sempre o dono (também nas pastas do espaço privado):
         // "ficheiro do próprio" = sem dono ou dono com a nossa chave.
         val ownerSelf = ownerPublicKey.isNullOrBlank() || e2eKeyManager.isOwnPublicKey(ownerPublicKey)
@@ -1136,7 +1140,8 @@ class UploadManager @Inject constructor(
             val ownerPublicKey = memberKeys?.owner?.public_key
             // O servidor devolve sempre o dono (também nas pastas do espaço privado).
             ownerSelf = ownerPublicKey.isNullOrBlank() || e2eKeyManager.isOwnPublicKey(ownerPublicKey)
-            recipients = memberKeys?.recipients.orEmpty().filter { !it.public_key.isNullOrBlank() }
+            if (!keyPins.vet(memberKeys?.owner?.user_id, ownerPublicKey)) throw co.golink.tester.data.encryption.KeyChangedException()
+            recipients = memberKeys?.recipients.orEmpty().filter { !it.public_key.isNullOrBlank() && keyPins.vet(it.user_id, it.public_key) }
             wrapped = if (ownerPublicKey.isNullOrBlank()) {
                 e2eKeyManager.sealForSelf(dataKey)
             } else {

@@ -42,6 +42,10 @@ interface UserEncryptionApi {
     @GET("api/file/{id}/encryption-key")
     suspend fun fileKey(@Path("id") id: String): Response<FileEncryptionKeyResponse>
 
+    // A própria linha que não abre (só ficheiros de equipa, só se outro tiver a chave): volta a ser selada pelo heal.
+    @retrofit2.http.DELETE("api/file/{id}/encryption-key")
+    suspend fun deleteFileKey(@Path("id") id: String): Response<okhttp3.ResponseBody>
+
     @GET("api/user/encryption/migration-status")
     suspend fun migrationStatus(): Response<co.golink.tester.domain.encryption.MigrationStatusResponse>
 

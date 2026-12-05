@@ -104,7 +104,7 @@ class FileDownloader @Inject constructor(
                 if (!e2eKeyManager.isUnlocked) error("Desbloqueia a encriptação para descarregar".tr())
                 val wrapped = runCatching { userEncryptionApi.fileKey(id).body()?.wrapped_data_key }.getOrNull()
                     ?: error("Sem chave de encriptação".tr())
-                dataKey = e2eKeyManager.openFileDataKey(wrapped)
+                dataKey = e2eKeyManager.openFileDataKey(wrapped, id)
             }
             val response = httpClient.newCall(Request.Builder().url(url).build()).execute()
             if (!response.isSuccessful) {
@@ -352,7 +352,7 @@ class FileDownloader @Inject constructor(
                         if (f.encrypted) {
                             val wrapped = runCatching { userEncryptionApi.fileKey(f.id).body()?.wrapped_data_key }.getOrNull()
                                 ?: error("sem chave")
-                            dataKey = e2eKeyManager.openFileDataKey(wrapped)
+                            dataKey = e2eKeyManager.openFileDataKey(wrapped, f.id)
                         }
                         val url = "$backend/api/file/${Uri.encode(f.id)}/download"
                         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]

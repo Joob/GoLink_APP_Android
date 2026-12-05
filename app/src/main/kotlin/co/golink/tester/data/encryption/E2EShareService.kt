@@ -35,6 +35,7 @@ class E2EShareService @Inject constructor(
     private val filesApi: FilesApi,
     private val userEncryptionApi: UserEncryptionApi,
     private val e2eKeyManager: E2EKeyManager,
+    private val keyPins: E2EKeyPins,
     private val json: Json,
 ) {
     val isUnlocked: Boolean get() = e2eKeyManager.isUnlocked
@@ -58,7 +59,8 @@ class E2EShareService @Inject constructor(
                 for (round in 0 until 20) {
                     val missing = filesApi.teamMissingKeys(folderId).takeIf { it.isSuccessful }?.body() ?: break
                     if (missing.files.isEmpty()) break
-                    val publicKeys = missing.recipients.mapNotNull { r -> r.public_key?.let { r.user_id to it } }.toMap()
+                    // Chaves fixadas (TOFU): a quem a chave mudou sem confirmação não se sela.
+                    val publicKeys = missing.recipients.mapNotNull { r -> r.public_key?.takeIf { keyPins.vet(r.user_id, it) }?.let { r.user_id to it } }.toMap()
                     val own = filesApi.fileEncryptionKeysBatch(FileIdsBody(missing.files.map { it.file_id }))
                         .body()?.keys.orEmpty().associate { it.file_id to it.wrapped_data_key }
                     val keys = mutableListOf<co.golink.tester.domain.encryption.TeamKeyEntry>()
@@ -312,8 +314,11 @@ class E2EShareService @Inject constructor(
         runCatching {
             val items = filesApi.folderDescendantNames(folderId).body()?.items.orEmpty()
             val names = items.mapNotNull { row ->
-                val plain = row.name_encrypted?.let { e2eKeyManager.openNameOrNull(it) } ?: row.name
-                plain?.let { ShareItemNameEntry(row.id, Envelope.sealNameForShare(it, shareKey)) }
+                // Nome cifrado que não abre, ou "•" sem nome cifrado (pasta criada por um
+                // visitante: o nome só existe na cópia do link) → não se regista nada.
+                // Antes gravava-se "•" por cima e o nome do visitante perdia-se de vez.
+                val plain = if (row.name_encrypted != null) e2eKeyManager.openNameOrNull(row.name_encrypted) else row.name
+                plain?.takeIf { it.isNotBlank() && it != NAME_PLACEHOLDER }?.let { ShareItemNameEntry(row.id, Envelope.sealNameForShare(it, shareKey)) }
             }
             names.chunked(500).forEach { chunk ->
                 filesApi.storeShareItemNames(token, StoreShareItemNamesBody(chunk))
@@ -339,6 +344,8 @@ class E2EShareService @Inject constructor(
         recipientPublicKey: String,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
     ): GrantResult = withContext(Dispatchers.IO) {
+        // O dono confirmou a impressão digital no diálogo: fica a ser a chave fixada.
+        keyPins.trust(recipientId, recipientPublicKey)
         val ids = runCatching { filesApi.folderEncryptedFileIds(folderId).body()?.file_ids }
             .getOrNull().orEmpty()
 
@@ -369,6 +376,8 @@ class E2EShareService @Inject constructor(
     }
 
     companion object {
+        /** Placeholder do servidor para nomes cifrados (encrypted_name_placeholder()). */
+        const val NAME_PLACEHOLDER = "•"
         const val SHARE_KEYS_PREFS = "e2e_share_keys_sec"
         const val SHARE_KEYS_PREFS_LEGACY = "e2e_share_keys"
 

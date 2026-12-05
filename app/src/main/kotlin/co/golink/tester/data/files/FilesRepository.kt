@@ -115,7 +115,7 @@ class FilesRepository @Inject constructor(
         if (file.encrypted) {
             val wrapped = userEncryptionApi.fileKey(file.id).body()?.wrapped_data_key
                 ?: error("Sem chave para este ficheiro".tr())
-            val dataKey = keys.openFileDataKey(wrapped)
+            val dataKey = keys.openFileDataKey(wrapped, file.id)
             bytes = EncryptedFileCodec.encrypt(bytes, dataKey)
         }
 

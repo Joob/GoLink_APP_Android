@@ -128,6 +128,8 @@ sealed interface BrowseItem {
         /** Dimensões (EXIF) das imagens, quando o servidor as envia. */
         val imageWidth: Int? = null,
         val imageHeight: Int? = null,
+        /** Dentro de uma pasta de equipa (nome em claro); null = o servidor não disse. */
+        val inTeamFolder: Boolean? = null,
     ) : BrowseItem
 }
 
@@ -232,6 +234,7 @@ fun BrowseEntry.toItem(): BrowseItem = if (type == "folder") {
         canEdit = attributes.can_edit,
         imageWidth = relationships?.exif?.data?.attributes?.width.asIntOrNull(),
         imageHeight = relationships?.exif?.data?.attributes?.height.asIntOrNull(),
+        inTeamFolder = attributes.in_team_folder,
     )
 }
 

@@ -205,11 +205,42 @@ fun ShareDialog(
     if (state.emailDialogVisible) {
         EmailRecipientsDialog(
             onDismiss = { onShowEmailDialog(false) },
-            // É o servidor que envia (como na web), com o link completo: nas
-            // partilhas cifradas o link leva a chave (#k=). Nenhuma app de email abre.
-            onConfirm = onSendEmail,
+            // Link E2E: a chave vive no fragmento (#k=) e NÃO pode passar pelo
+            // servidor — a mensagem sai da app de email do próprio utilizador, como
+            // na web. Links sem chave continuam a ser enviados pelo servidor.
+            onConfirm = { emails ->
+                val keyed = share?.link?.takeIf { it.contains("#k=") }
+                if (keyed != null && emails.isNotEmpty()) {
+                    onShowEmailDialog(false)
+                    openShareMailDraft(context, emails, keyed)
+                } else {
+                    onSendEmail(emails)
+                }
+            },
         )
     }
+}
+
+/**
+ * Abre a app de email com a mensagem pronta (destinatários, assunto e o link
+ * completo). Sem app de email cai para a folha de partilha do sistema.
+ */
+private fun openShareMailDraft(context: android.content.Context, emails: List<String>, link: String) {
+    val subject = "Partilharam um ficheiro contigo".tr()
+    val body = "Abre este link para ver o ficheiro (a chave de desencriptação vai incluída no link):".tr() + "\n\n" + link
+    val mail = android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:")).apply {
+        putExtra(android.content.Intent.EXTRA_EMAIL, emails.toTypedArray())
+        putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+        putExtra(android.content.Intent.EXTRA_TEXT, body)
+    }
+    val opened = runCatching { context.startActivity(mail) }.isSuccess
+    if (opened) return
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+        putExtra(android.content.Intent.EXTRA_TEXT, body)
+    }
+    runCatching { context.startActivity(android.content.Intent.createChooser(send, null)) }
 }
 
 // ‹  Partilhar “X”  ·  Link encriptado · só quem tem o link o pode abrir

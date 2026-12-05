@@ -433,7 +433,7 @@ class OfficeEditorViewModel @Inject constructor(
             throw BridgeError(403, "no_file_key")
         }
         val wrapped = response.body()?.wrapped_data_key ?: throw BridgeError(response.code().takeIf { it >= 400 } ?: 500)
-        return e2eKeyManager.openFileDataKey(wrapped).also { dataKey = it }
+        return e2eKeyManager.openFileDataKey(wrapped, f.id).also { dataKey = it }
     }
 
     private suspend fun raw(response: Response<okhttp3.ResponseBody>): String {

@@ -387,7 +387,9 @@ fun BrowseScreen(
     val gateVm: co.golink.tester.ui.screens.encryption.E2EGateViewModel = hiltViewModel()
     val e2eUnlocked by gateVm.unlocked.collectAsStateWithLifecycle()
     val e2eConfigured by gateVm.configuredFlow.collectAsStateWithLifecycle()
-    val e2eLocked = e2eConfigured && !e2eUnlocked
+    // E2E obrigatório: conta ainda sem chaves também não mostra a listagem (o servidor recusa-a).
+    val e2eSetupRequired by gateVm.setupRequiredFlow.collectAsStateWithLifecycle()
+    val e2eLocked = (e2eConfigured || e2eSetupRequired) && !e2eUnlocked
 
     // Avatar: clicar → escolher imagem → recortar no popup → upload.
     var avatarPick by remember { mutableStateOf<android.net.Uri?>(null) }

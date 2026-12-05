@@ -82,6 +82,7 @@ data class EventForm(
 class CalendarRepository @Inject constructor(
     private val api: CalendarApi,
     private val keys: E2EKeyManager,
+    private val keyPins: co.golink.tester.data.encryption.E2EKeyPins,
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
 
@@ -246,6 +247,8 @@ class CalendarRepository @Inject constructor(
         val calKey = cal.key ?: error("calendário bloqueado")
         val found = lookupKeys(listOf(email.trim().lowercase())).values.firstOrNull()
             ?: throw CalendarShareNotFoundException()
+        // Chave fixada (TOFU) mudou: não se sela até ser confirmada.
+        if (!keyPins.vet(found.user_id, found.public_key, email)) throw co.golink.tester.data.encryption.KeyChangedException()
         api.addMember(id, buildJsonObject {
             put("user_id", found.user_id)
             put("permission", permission)
@@ -383,6 +386,8 @@ class CalendarRepository @Inject constructor(
                                 return@forEach
                             }
                             val pub = found[email]
+                            // Chave mudada: nem selo nem link (a chave do evento iria por email).
+                            if (pub != null && !keyPins.vet(pub.user_id, pub.public_key, email)) throw co.golink.tester.data.encryption.KeyChangedException()
                             add(buildJsonObject {
                                 put("id", UUID.randomUUID().toString())
                                 put("email", email)

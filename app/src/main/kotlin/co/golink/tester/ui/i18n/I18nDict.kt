@@ -1170,6 +1170,17 @@ object I18nDict {
         r("Carregamento", "Upload", "Envoi", "Subida"),
         r("Encolher", "Collapse", "Réduire", "Contraer"),
         r("O servidor recusou substituir o ficheiro (409)", "The server refused to replace the file (409)", "Le serveur a refusé de remplacer le fichier (409)", "El servidor rechazó reemplazar el archivo (409)"),
+        // E2E obrigatório / chaves fixadas / email de links cifrados (2026-12)
+        r("A chave de encriptação mudou", "Encryption key changed", "La clé de chiffrement a changé", "La clave de cifrado ha cambiado"),
+        r("A chave de encriptação de %s já não é a que este aparelho conhecia. Isto só é normal se a conta dessa pessoa foi reposta. Até confirmares, nada é cifrado para essa pessoa.\n\nImpressão digital da chave nova:\n%s\n\nConfirma-a com a pessoa por outro meio antes de confiar.",
+            "The encryption key of %s is no longer the one this device knew. This is only normal if that person's account was reset. Until you confirm, nothing is encrypted for that person.\n\nFingerprint of the new key:\n%s\n\nCheck it with the person through another channel before trusting it.",
+            "La clé de chiffrement de %s n'est plus celle que cet appareil connaissait. Ce n'est normal que si le compte de cette personne a été réinitialisé. Tant que vous ne confirmez pas, rien n'est chiffré pour cette personne.\n\nEmpreinte de la nouvelle clé :\n%s\n\nVérifiez-la avec la personne par un autre moyen avant de lui faire confiance.",
+            "La clave de cifrado de %s ya no es la que este dispositivo conocía. Esto solo es normal si la cuenta de esa persona se ha restablecido. Hasta que lo confirmes, no se cifra nada para esa persona.\n\nHuella de la clave nueva:\n%s\n\nCompruébala con la persona por otro medio antes de confiar."),
+        r("um membro", "a member", "un membre", "un miembro"),
+        r("Confiar na chave nova", "Trust the new key", "Faire confiance à la nouvelle clé", "Confiar en la clave nueva"),
+        r("A chave de encriptação desta pessoa mudou. Confirma a chave nova antes de continuar.", "This person's encryption key has changed. Confirm the new key before continuing.", "La clé de chiffrement de cette personne a changé. Confirmez la nouvelle clé avant de continuer.", "La clave de cifrado de esta persona ha cambiado. Confirma la clave nueva antes de continuar."),
+        r("Partilharam um ficheiro contigo", "A file has been shared with you", "Un fichier a été partagé avec vous", "Han compartido un archivo contigo"),
+        r("Abre este link para ver o ficheiro (a chave de desencriptação vai incluída no link):", "Open this link to view the file (the decryption key is included in the link):", "Ouvrez ce lien pour voir le fichier (la clé de déchiffrement est incluse dans le lien) :", "Abre este enlace para ver el archivo (la clave de descifrado va incluida en el enlace):"),
         // Review i18n 2026-11-15
         r("Erro ao remover: %s", "Couldn't remove: %s", "Échec de la suppression : %s", "Error al quitar: %s"),
         r("Erro ao guardar: %s", "Couldn't save: %s", "Échec de l'enregistrement : %s", "Error al guardar: %s"),

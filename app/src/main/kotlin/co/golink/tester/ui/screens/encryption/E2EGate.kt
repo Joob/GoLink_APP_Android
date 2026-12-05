@@ -49,6 +49,7 @@ enum class GateMode { Checking, Prompt, ShowRecovery, Recover, ResetCode, Reset,
 class E2EGateViewModel @Inject constructor(
     private val keys: E2EKeyManager,
     appLock: co.golink.tester.data.settings.AppLockManager,
+    setupSignal: co.golink.tester.data.encryption.E2ESetupSignal,
 ) : ViewModel() {
     companion object {
         /** Mínimo da passphrase no setup e no reset (igual à web, E2EKeyGate.vue). */
@@ -60,6 +61,29 @@ class E2EGateViewModel @Inject constructor(
     val appLocked: StateFlow<Boolean> = appLock.locked
     // Configurado no servidor — usado para saber se escondemos a tabela/navegação.
     val configuredFlow: StateFlow<Boolean> = keys.configured
+    /** O servidor exige configurar o E2E (conta sem chaves): esconde a listagem como no bloqueio. */
+    val setupRequiredFlow: StateFlow<Boolean> = keys.setupRequired
+
+    init {
+        // 409 e2e_setup_required: o servidor recusou um pedido por a conta não ter
+        // chaves. Com o gate fechado (ou nunca aberto neste ecrã) volta a pedir.
+        viewModelScope.launch {
+            var seen = setupSignal.ticks.value
+            setupSignal.ticks.collect { tick ->
+                if (tick == seen) return@collect
+                seen = tick
+                if (keys.isUnlocked) {
+                    // Desbloqueada e o servidor diz "sem chaves": a conta foi reposta
+                    // a meio da sessão. Só com a confirmação do estado (um 409 solto
+                    // não chega) se largam as chaves antigas, que já não abrem nada.
+                    if (keys.checkConfigured() != false) return@collect
+                    keys.lock()
+                }
+                keys.markSetupRequired()
+                if (mode == GateMode.Done) reopen()
+            }
+        }
+    }
 
     var mode by mutableStateOf(GateMode.Checking); private set
     var configured by mutableStateOf(false); private set
@@ -250,6 +274,9 @@ class E2EGateViewModel @Inject constructor(
 @Composable
 fun E2EGate(viewModel: E2EGateViewModel = hiltViewModel()) {
     LaunchedEffect(Unit) { viewModel.start() }
+
+    // Chave pública de outra pessoa mudou: pede confirmação (independente do gate).
+    KeyChangedPrompt()
 
     val mode = viewModel.mode
     if (mode == GateMode.Checking || mode == GateMode.Done) return
